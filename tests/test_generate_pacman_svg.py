@@ -130,12 +130,15 @@ class TestPacmanSimulation(unittest.TestCase):
         _assert_valid_svg(self, svg)
 
     def test_52_weeks_dense_and_tiny_calendars(self) -> None:
-        # 52-week 100%-dense calendar: no walls should be placed
+        # 52-week 100%-dense calendar: no walls should be placed; too many pellets for max_ticks -> GAME OVER
         dense_coords = [(w, r, 1, (w + r) % 4 + 1) for w in range(52) for r in range(7)]
         dense_cal = _make_sample_calendar(active_coords=dense_coords, num_weeks=52)
         dense_sim = pac.simulate_pacman_game(dense_cal)
         self.assertEqual(len(dense_sim.walls), 0)
-        _assert_valid_svg(self, pac.render_svg(dense_cal))
+        self.assertFalse(dense_sim.won)
+        dense_svg = pac.render_svg(dense_cal)
+        _assert_valid_svg(self, dense_svg)
+        self.assertIn("GAME OVER", dense_svg)
 
         # Tiny 1-week, 3-week, and early-active 53-week calendars must not spawn/overlap Pac-Man
         early_cal = _make_sample_calendar(active_coords=[(0, 3, 3, 2)], num_weeks=53)
@@ -161,14 +164,18 @@ class TestPacmanSimulation(unittest.TestCase):
         svg = pac.render_svg(cal)
         root = _assert_valid_svg(self, svg)
 
-        # Every eaten pellet keyTime must be strictly < 0.9850 (respawn time)
+        # Every eaten pellet keyTime must be <= 0.9000 (before end banner & 0.9850 respawn)
         grid = root.find(".//*[@id='contribution-grid']")
         assert grid is not None
         for anim in grid.iter():
             if anim.tag.endswith("animate") and anim.attrib.get("values") == "1;0;1":
                 kt = [float(x) for x in anim.attrib["keyTimes"].split(";")]
-                self.assertLess(kt[1], 0.9850)
+                self.assertLessEqual(kt[1], 0.9000)
                 self.assertEqual(kt[2], 0.9850)
+
+        banner = root.find(".//*[@id='end-banner']")
+        self.assertIsNotNone(banner)
+        self.assertIn("YOU WIN!", svg)
 
         # Verify no ghost keyframe step jumps diagonally across two axes in SVG output
         for name in ("blinky", "pinky", "inky", "clyde"):
