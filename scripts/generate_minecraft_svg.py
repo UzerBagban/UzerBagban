@@ -2,7 +2,7 @@
 """Generate an animated pixelated Minecraft contribution graph SVG for GitHub profiles.
 
 Uses Python 3 standard library only. Fetches contribution calendar data from
-GitHub's GraphQL API and renders an SVG using SMIL animations (no <script>
+GitHub's GraphQL API and renders a crisp SVG using SMIL animations (no <script>
 tags or external URLs) compatible with GitHub README <img> rendering.
 """
 
@@ -55,14 +55,14 @@ LEVEL_MAP: dict[str, int] = {
     "FOURTH_QUARTILE": 4,
 }
 
-# Canvas & grid geometry (all integer pixel coordinates for crispEdges rendering)
-SVG_WIDTH = 928
-SVG_HEIGHT = 248
-GRID_X = 48
+# Canvas & grid geometry (integer pixel alignment for crisp pixel art)
+SVG_WIDTH = 912
+SVG_HEIGHT = 230
+GRID_X = 46
 GRID_Y = 78
-BLOCK_SIZE = 14
-BLOCK_GAP = 2
-CELL_STEP = BLOCK_SIZE + BLOCK_GAP  # 16 px per week/day
+BLOCK_SIZE = 12
+BLOCK_GAP = 4
+CELL_STEP = BLOCK_SIZE + BLOCK_GAP  # 16 px per column/row
 
 
 @dataclass(frozen=True)
@@ -181,117 +181,93 @@ def _cell_xy(week_index: int, weekday: int) -> tuple[int, int]:
 
 
 def _build_block_defs() -> str:
-    """Build reusable 14x14 pixelated Minecraft block sprites in <defs>."""
-    # Each block is 14x14 px (7x7 sub-pixels at 2x2 px each) for crisp pixel art.
-    # Level 0: Dark Deepslate / Bedrock
+    """Build reusable 12x12 (6x6 @ 2px) Minecraft block sprites in <defs>."""
+    # Level 0: Calm GitHub-dark deepslate cell
     block_0 = """
     <g id="block-0">
-      <rect width="14" height="14" fill="#161b22"/>
-      <rect x="0" y="0" width="14" height="2" fill="#1d242e"/>
-      <rect x="0" y="0" width="2" height="14" fill="#1a2029"/>
-      <rect x="0" y="12" width="14" height="2" fill="#0f1318"/>
-      <rect x="12" y="2" width="2" height="10" fill="#11151b"/>
-      <rect x="4" y="4" width="2" height="2" fill="#1e2530"/>
-      <rect x="8" y="8" width="2" height="2" fill="#11151b"/>
+      <rect width="12" height="12" fill="#161b22"/>
+      <rect x="0" y="0" width="12" height="1" fill="#1d232c"/>
+      <rect x="0" y="11" width="12" height="1" fill="#10141a"/>
     </g>"""
 
-    # Level 1: Coal / Stone Ore
+    # Level 1: Coal Ore
     block_1 = """
     <g id="block-1">
-      <rect width="14" height="14" fill="#3a414a"/>
-      <rect x="0" y="0" width="14" height="2" fill="#4f5864"/>
-      <rect x="0" y="2" width="2" height="10" fill="#47505b"/>
-      <rect x="0" y="12" width="14" height="2" fill="#262b32"/>
-      <rect x="12" y="2" width="2" height="10" fill="#2b3038"/>
-      <rect x="4" y="2" width="4" height="2" fill="#16191d"/>
-      <rect x="2" y="4" width="4" height="2" fill="#16191d"/>
-      <rect x="8" y="6" width="4" height="4" fill="#16191d"/>
-      <rect x="4" y="8" width="2" height="4" fill="#1d2126"/>
-      <rect x="6" y="4" width="2" height="2" fill="#5b6573"/>
+      <rect width="12" height="12" fill="#343b44"/>
+      <rect x="0" y="0" width="12" height="2" fill="#434c57"/>
+      <rect x="0" y="10" width="12" height="2" fill="#252a31"/>
+      <rect x="2" y="2" width="4" height="2" fill="#14171c"/>
+      <rect x="2" y="4" width="2" height="2" fill="#14171c"/>
+      <rect x="6" y="6" width="4" height="4" fill="#14171c"/>
+      <rect x="8" y="2" width="2" height="2" fill="#1a1e24"/>
     </g>"""
 
-    # Level 2: Mossy Cobblestone / Iron-Moss Block
+    # Level 2: Mossy Stone Block
     block_2 = """
     <g id="block-2">
-      <rect width="14" height="14" fill="#2d5239"/>
-      <rect x="0" y="0" width="14" height="2" fill="#437850"/>
-      <rect x="0" y="2" width="2" height="10" fill="#396645"/>
-      <rect x="0" y="12" width="14" height="2" fill="#1d3625"/>
-      <rect x="12" y="2" width="2" height="10" fill="#23422d"/>
-      <rect x="2" y="2" width="4" height="2" fill="#5ca355"/>
-      <rect x="8" y="4" width="4" height="2" fill="#63b058"/>
-      <rect x="4" y="6" width="4" height="2" fill="#4d5761"/>
-      <rect x="2" y="8" width="2" height="2" fill="#6d7782"/>
-      <rect x="8" y="8" width="4" height="4" fill="#3c7347"/>
-      <rect x="4" y="10" width="4" height="2" fill="#5ca355"/>
+      <rect width="12" height="12" fill="#23472d"/>
+      <rect x="0" y="0" width="12" height="2" fill="#356e43"/>
+      <rect x="0" y="10" width="12" height="2" fill="#17301e"/>
+      <rect x="2" y="2" width="4" height="2" fill="#4da153"/>
+      <rect x="8" y="4" width="2" height="4" fill="#4da153"/>
+      <rect x="4" y="6" width="4" height="2" fill="#48525c"/>
+      <rect x="2" y="8" width="4" height="2" fill="#3a7d47"/>
     </g>"""
 
     # Level 3: Emerald Ore
     block_3 = """
     <g id="block-3">
-      <rect width="14" height="14" fill="#2c343e"/>
-      <rect x="0" y="0" width="14" height="2" fill="#3d4754"/>
-      <rect x="0" y="2" width="2" height="10" fill="#353f4b"/>
-      <rect x="0" y="12" width="14" height="2" fill="#1d232a"/>
-      <rect x="12" y="2" width="2" height="10" fill="#212830"/>
-      <rect x="4" y="2" width="4" height="2" fill="#16a34a"/>
-      <rect x="2" y="4" width="4" height="4" fill="#22c55e"/>
-      <rect x="2" y="4" width="2" height="2" fill="#86efac"/>
-      <rect x="8" y="6" width="4" height="4" fill="#22c55e"/>
-      <rect x="8" y="6" width="2" height="2" fill="#86efac"/>
-      <rect x="6" y="10" width="4" height="2" fill="#15803d"/>
+      <rect width="12" height="12" fill="#2b343e"/>
+      <rect x="0" y="0" width="12" height="2" fill="#3a4552"/>
+      <rect x="0" y="10" width="12" height="2" fill="#1d232b"/>
+      <rect x="2" y="2" width="4" height="4" fill="#16a34a"/>
+      <rect x="2" y="2" width="2" height="2" fill="#86efac"/>
+      <rect x="6" y="6" width="4" height="4" fill="#22c55e"/>
+      <rect x="6" y="6" width="2" height="2" fill="#86efac"/>
+      <rect x="8" y="2" width="2" height="2" fill="#15803d"/>
     </g>"""
 
-    # Level 4: Diamond Ore (with animated glint)
+    # Level 4: Diamond Ore
     block_4 = """
     <g id="block-4">
-      <rect width="14" height="14" fill="#28313c"/>
-      <rect x="0" y="0" width="14" height="2" fill="#3b4757"/>
-      <rect x="0" y="2" width="2" height="10" fill="#333e4c"/>
-      <rect x="0" y="12" width="14" height="2" fill="#192028"/>
-      <rect x="12" y="2" width="2" height="10" fill="#1e262f"/>
+      <rect width="12" height="12" fill="#252f3a"/>
+      <rect x="0" y="0" width="12" height="2" fill="#344252"/>
+      <rect x="0" y="10" width="12" height="2" fill="#182028"/>
       <rect x="2" y="2" width="4" height="4" fill="#06b6d4"/>
       <rect x="2" y="2" width="2" height="2" fill="#a5f3fc"/>
-      <rect x="8" y="4" width="4" height="4" fill="#22d3ee"/>
-      <rect x="8" y="4" width="2" height="2" fill="#ecfeff">
-        <animate attributeName="opacity" values="0.7;1;0.5;1;0.7" dur="2.6s" repeatCount="indefinite"/>
+      <rect x="6" y="6" width="4" height="4" fill="#22d3ee"/>
+      <rect x="6" y="6" width="2" height="2" fill="#ffffff">
+        <animate attributeName="opacity" values="0.75;1;0.45;1;0.75" dur="3.0s" repeatCount="indefinite"/>
       </rect>
-      <rect x="4" y="8" width="4" height="4" fill="#0891b2"/>
-      <rect x="4" y="8" width="2" height="2" fill="#67e8f9"/>
-      <rect x="10" y="10" width="2" height="2" fill="#22d3ee"/>
+      <rect x="8" y="2" width="2" height="2" fill="#0891b2"/>
+      <rect x="2" y="8" width="2" height="2" fill="#22d3ee"/>
     </g>"""
 
-    return "\n".join([block_0, block_1, block_2, block_3, block_4])
-
-
-def _build_torch_defs() -> str:
-    """Build pixel-art flickering cave wall torch sprite."""
-    return """
-    <g id="cave-torch">
-      <circle cx="4" cy="4" r="14" fill="#f59e0b" opacity="0.14">
-        <animate attributeName="r" values="13;16;14;15;13" dur="1.4s" repeatCount="indefinite"/>
-        <animate attributeName="opacity" values="0.12;0.20;0.13;0.18;0.12" dur="1.4s" repeatCount="indefinite"/>
-      </circle>
-      <!-- Stick -->
-      <rect x="3" y="6" width="2" height="10" fill="#7c4a21"/>
-      <rect x="3" y="8" width="2" height="2" fill="#5c3515"/>
-      <!-- Flame pixels -->
-      <rect x="2" y="2" width="4" height="4" fill="#f97316"/>
-      <rect x="3" y="0" width="2" height="4" fill="#fbbf24">
-        <animate attributeName="y" values="0;1;0;-1;0" dur="0.7s" repeatCount="indefinite"/>
-      </rect>
-      <rect x="3" y="3" width="2" height="2" fill="#fef08a"/>
+    # 16x16 pixel-art grass block icon for the header
+    grass_icon = """
+    <g id="grass-icon">
+      <rect x="0" y="0" width="16" height="5" fill="#52a839"/>
+      <rect x="0" y="0" width="16" height="2" fill="#6bc94b"/>
+      <rect x="2" y="5" width="4" height="2" fill="#52a839"/>
+      <rect x="10" y="5" width="4" height="2" fill="#3d8728"/>
+      <rect x="0" y="5" width="16" height="11" fill="#6b4426"/>
+      <rect x="2" y="5" width="4" height="2" fill="#52a839"/>
+      <rect x="10" y="5" width="4" height="2" fill="#3d8728"/>
+      <rect x="2" y="9" width="2" height="2" fill="#825532"/>
+      <rect x="8" y="11" width="4" height="2" fill="#54341c"/>
+      <rect x="12" y="8" width="2" height="2" fill="#825532"/>
     </g>"""
+
+    return "\n".join([block_0, block_1, block_2, block_3, block_4, grass_icon])
 
 
 def _select_steve_targets(calendar: ContributionCalendar) -> list[ContributionDay]:
-    """Choose a balanced chronological set of blocks for Steve to mine."""
+    """Select up to 8 chronological active blocks for Steve to mine."""
     active_days = [d for d in calendar.days if d.level > 0]
     active_days.sort(key=lambda d: (d.week_index, d.weekday))
 
     if not active_days:
-        # Fallback scenic path across the cave if the account has 0 contributions
-        step = max(1, calendar.num_weeks // 8)
+        step = max(1, calendar.num_weeks // 6)
         return [
             ContributionDay(
                 date="fallback",
@@ -300,11 +276,10 @@ def _select_steve_targets(calendar: ContributionCalendar) -> list[ContributionDa
                 level=0,
                 week_index=min(calendar.num_weeks - 1, i * step),
             )
-            for i in range(8)
+            for i in range(6)
         ]
 
-    # Prefer up to 10 targets spread across the year, favoring higher-tier ores per region
-    max_targets = 10
+    max_targets = 8
     if len(active_days) <= max_targets:
         return active_days
 
@@ -322,20 +297,14 @@ def _select_steve_targets(calendar: ContributionCalendar) -> list[ContributionDa
 def _build_steve_animation_tracks(
     targets: list[ContributionDay],
 ) -> tuple[str, str, str, str, str]:
-    """Compute synchronized SMIL keyframes for Steve, his pickaxe, and mining sparks.
-
-    Returns:
-        (duration_str, xy_values, key_times, swing_values, spark_opacity_values)
-    """
-    # Anchor offset: Steve sprite is 20x28 px; feet align to bottom of target block.
-    # Offset places Steve slightly left of the block so his pickaxe hits the block center.
+    """Compute synchronized SMIL keyframes for Steve, his pickaxe, and mining sparks."""
+    # Steve is 16px wide x 30px tall; feet align to bottom of target cell (cy + 12).
     def steve_pos(day: ContributionDay) -> tuple[int, int]:
         cx, cy = _cell_xy(day.week_index, day.weekday)
-        return (cx - 12, cy - 14)
+        return (cx - 14, cy - 18)
 
     n = len(targets)
-    # Give each target equal time slice: walk -> pause & mine -> move on
-    total_dur = max(12.0, n * 2.4)
+    total_dur = max(14.0, n * 2.6)
     duration_str = f"{total_dur:.1f}s"
 
     pos_vals: list[str] = []
@@ -343,13 +312,6 @@ def _build_steve_animation_tracks(
     swing_vals: list[str] = []
     spark_vals: list[str] = []
 
-    # Build piecewise timeline across [0, 1]
-    # For each target i in [0..n-1], allocate segment [i/n .. (i+1)/n]:
-    #   +0.00: arrive at target[i]
-    #   +0.30: pause still while swinging pickaxe down (spark on!)
-    #   +0.55: pickaxe back up (spark fade)
-    #   +0.78: second strike down (spark on!)
-    #   +0.92: finish strike, prepare to walk to next
     first_x, first_y = steve_pos(targets[0])
 
     for idx, target in enumerate(targets):
@@ -357,28 +319,22 @@ def _build_steve_animation_tracks(
         seg_start = idx / n
         seg_len = 1.0 / n
 
-        t0 = seg_start
-        t1 = seg_start + 0.25 * seg_len
-        t2 = seg_start + 0.45 * seg_len
-        t3 = seg_start + 0.65 * seg_len
-        t4 = seg_start + 0.85 * seg_len
-
-        for t, angle, spark in (
-            (t0, "0 13 13", "0"),
-            (t1, "-38 13 13", "0"),
-            (t2, "32 13 13", "1"),
-            (t3, "-32 13 13", "0.2"),
-            (t4, "28 13 13", "1"),
+        for frac, angle, spark in (
+            (0.00, "0 11 16", "0"),
+            (0.25, "-36 11 16", "0"),
+            (0.45, "28 11 16", "1"),
+            (0.65, "-30 11 16", "0.15"),
+            (0.85, "26 11 16", "1"),
         ):
+            t = seg_start + frac * seg_len
             times.append(f"{t:.4f}")
             pos_vals.append(f"{x} {y}")
             swing_vals.append(angle)
             spark_vals.append(spark)
 
-    # Close loop cleanly back to first target
     times.append("1.0000")
     pos_vals.append(f"{first_x} {first_y}")
-    swing_vals.append("0 13 13")
+    swing_vals.append("0 11 16")
     spark_vals.append("0")
 
     return (
@@ -393,21 +349,22 @@ def _build_steve_animation_tracks(
 def _build_creeper_animation_tracks(
     targets: list[ContributionDay], num_weeks: int
 ) -> tuple[str, str, str, str]:
-    """Compute patrol keyframes for the Creeper following nearby Steve's path."""
-    # Creeper sprite is 16x28 px; patrol slightly behind/across the grid
+    """Compute patrol keyframes for the Creeper stalking behind Steve's trail."""
     patrol_points: list[tuple[int, int]] = []
-    for i, day in enumerate(targets):
-        week = max(0, min(num_weeks - 1, day.week_index - 3 if day.week_index >= 3 else day.week_index + 3))
-        row = min(6, max(0, day.weekday + (1 if i % 2 == 0 else -1)))
+    for idx, day in enumerate(targets):
+        offset = -4 if day.week_index >= 4 else 3
+        week = max(0, min(num_weeks - 1, day.week_index + offset))
+        row = min(6, max(0, day.weekday + (1 if idx % 2 == 0 else -1)))
         cx, cy = _cell_xy(week, row)
-        patrol_points.append((cx, cy - 14))
+        # Creeper is 16px wide x 28px tall; feet align to cy + 12.
+        patrol_points.append((cx - 2, cy - 16))
 
     if not patrol_points:
-        patrol_points = [(_cell_xy(10, 3)[0], _cell_xy(10, 3)[1] - 14)]
+        cx, cy = _cell_xy(10, 3)
+        patrol_points = [(cx - 2, cy - 16)]
 
-    # Reverse sweep back for smooth patrol loop
-    loop_points = patrol_points + list(reversed(patrol_points[1:-1])) + [patrol_points[0]]
-    total_dur = max(14.0, len(targets) * 2.4)
+    loop_points = patrol_points + [patrol_points[0]]
+    total_dur = max(14.0, len(targets) * 2.6)
 
     pos_vals: list[str] = []
     times: list[str] = []
@@ -418,8 +375,7 @@ def _build_creeper_animation_tracks(
         t = idx / max(1, count - 1)
         times.append(f"{t:.4f}")
         pos_vals.append(f"{x} {y}")
-        # Brief classic Creeper hiss-flash at two patrol stops
-        flash_vals.append("0.65" if idx in (2, max(3, count // 2)) else "0")
+        flash_vals.append("0.6" if idx in (2, max(3, count // 2)) else "0")
 
     return (
         f"{total_dur:.1f}s",
@@ -430,7 +386,7 @@ def _build_creeper_animation_tracks(
 
 
 def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
-    """Render animated pixel-art Steve (with diamond pickaxe + sparks) and Creeper."""
+    """Render authentic 2px-pixel-grid Steve (with stepped diamond pickaxe) and Creeper."""
     targets = _select_steve_targets(calendar)
     s_dur, s_xy, s_times, s_swing, s_spark = _build_steve_animation_tracks(targets)
     c_dur, c_xy, c_times, c_flash = _build_creeper_animation_tracks(
@@ -438,7 +394,7 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
     )
 
     steve_svg = f"""
-    <!-- Animated Pixel-Art Steve with Diamond Pickaxe -->
+    <!-- Animated Pixel-Art Steve with Stepped Diamond Pickaxe -->
     <g id="steve-actor">
       <animateTransform
         attributeName="transform"
@@ -448,44 +404,50 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
         dur="{s_dur}"
         repeatCount="indefinite"
       />
-      <!-- Walk/mining bob -->
       <g>
         <animateTransform
           attributeName="transform"
           type="translate"
           values="0 0; 0 -2; 0 0; 0 -1; 0 0"
-          dur="0.6s"
+          dur="0.65s"
           repeatCount="indefinite"
         />
-        <!-- Shadow on block -->
-        <rect x="4" y="27" width="12" height="2" fill="#000000" opacity="0.45"/>
+        <!-- Ground shadow -->
+        <rect x="2" y="29" width="12" height="2" fill="#000000" opacity="0.45"/>
 
-        <!-- Head (8x8 at 2px/px = 16x16, shifted right) -->
-        <rect x="4" y="0" width="10" height="10" fill="#d9a074"/>
-        <!-- Hair -->
-        <rect x="4" y="0" width="10" height="3" fill="#472c18"/>
-        <rect x="4" y="2" width="2" height="3" fill="#472c18"/>
-        <!-- Eye & nose/beard facing right -->
-        <rect x="10" y="4" width="2" height="2" fill="#ffffff"/>
-        <rect x="12" y="4" width="2" height="2" fill="#3b369c"/>
-        <rect x="10" y="8" width="4" height="2" fill="#7c4b27"/>
+        <!-- Authentic 8x7 Steve Head (16x14 px) -->
+        <rect x="0" y="0" width="16" height="14" fill="#cf9368"/>
+        <!-- Hair + sideburns -->
+        <rect x="0" y="0" width="16" height="4" fill="#432a16"/>
+        <rect x="0" y="4" width="2" height="2" fill="#432a16"/>
+        <rect x="14" y="4" width="2" height="2" fill="#432a16"/>
+        <!-- Iconic white+indigo eyes -->
+        <rect x="2" y="6" width="2" height="2" fill="#ffffff"/>
+        <rect x="4" y="6" width="2" height="2" fill="#3a3699"/>
+        <rect x="10" y="6" width="2" height="2" fill="#3a3699"/>
+        <rect x="12" y="6" width="2" height="2" fill="#ffffff"/>
+        <!-- Nose & goatee -->
+        <rect x="6" y="8" width="4" height="2" fill="#b3754d"/>
+        <rect x="4" y="10" width="2" height="2" fill="#6e4225"/>
+        <rect x="10" y="10" width="2" height="2" fill="#6e4225"/>
+        <rect x="4" y="12" width="8" height="2" fill="#6e4225"/>
 
-        <!-- Torso (teal shirt) -->
-        <rect x="5" y="10" width="8" height="9" fill="#179eb3"/>
-        <rect x="5" y="10" width="2" height="9" fill="#117b8c"/>
-        <rect x="11" y="10" width="2" height="3" fill="#23bfd6"/>
+        <!-- Cyan shirt torso -->
+        <rect x="3" y="14" width="10" height="8" fill="#139cb0"/>
+        <rect x="3" y="14" width="2" height="8" fill="#0e7b8c"/>
+        <rect x="11" y="14" width="2" height="2" fill="#1cb9cf"/>
 
-        <!-- Legs (indigo trousers + grey boots) -->
-        <rect x="5" y="19" width="4" height="6" fill="#2c398f">
-          <animate attributeName="height" values="6;5;6;6" dur="0.5s" repeatCount="indefinite"/>
+        <!-- Indigo trousers & boots -->
+        <rect x="3" y="22" width="5" height="6" fill="#2b388f">
+          <animate attributeName="height" values="6;5;6;6" dur="0.55s" repeatCount="indefinite"/>
         </rect>
-        <rect x="9" y="19" width="4" height="6" fill="#232e73">
-          <animate attributeName="height" values="5;6;5;6" dur="0.5s" repeatCount="indefinite"/>
+        <rect x="8" y="22" width="5" height="6" fill="#222c73">
+          <animate attributeName="height" values="5;6;5;6" dur="0.55s" repeatCount="indefinite"/>
         </rect>
-        <rect x="5" y="25" width="4" height="3" fill="#4e535c"/>
-        <rect x="9" y="25" width="4" height="3" fill="#3a3e45"/>
+        <rect x="3" y="28" width="5" height="2" fill="#4e535c"/>
+        <rect x="8" y="28" width="5" height="2" fill="#3a3e45"/>
 
-        <!-- Swinging Arm + Diamond Pickaxe -->
+        <!-- Swinging Arm + Stepped Minecraft Diamond Pickaxe -->
         <g id="steve-pickaxe-arm">
           <animateTransform
             attributeName="transform"
@@ -495,20 +457,22 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
             dur="{s_dur}"
             repeatCount="indefinite"
           />
-          <!-- Sleeve & skin arm -->
-          <rect x="11" y="11" width="6" height="3" fill="#1aaec4"/>
-          <rect x="15" y="11" width="4" height="3" fill="#d9a074"/>
-          <!-- Wooden handle -->
-          <rect x="17" y="4" width="2" height="10" fill="#7a4c25"/>
-          <rect x="19" y="2" width="2" height="4" fill="#945f32"/>
-          <!-- Diamond pickaxe head -->
-          <rect x="15" y="0" width="8" height="2" fill="#22d3ee"/>
-          <rect x="21" y="2" width="2" height="6" fill="#06b6d4"/>
-          <rect x="15" y="0" width="2" height="2" fill="#a5f3fc"/>
-          <rect x="21" y="6" width="2" height="2" fill="#0891b2"/>
+          <rect x="10" y="15" width="4" height="3" fill="#16adc4"/>
+          <rect x="14" y="15" width="3" height="3" fill="#cf9368"/>
+          <!-- Diagonal wooden shaft -->
+          <rect x="15" y="12" width="2" height="2" fill="#7d4d25"/>
+          <rect x="17" y="10" width="2" height="2" fill="#996030"/>
+          <rect x="19" y="8" width="2" height="2" fill="#7d4d25"/>
+          <rect x="21" y="6" width="2" height="2" fill="#996030"/>
+          <!-- Curved diamond pickaxe head -->
+          <rect x="17" y="4" width="6" height="2" fill="#22d3ee"/>
+          <rect x="17" y="4" width="2" height="2" fill="#a5f3fc"/>
+          <rect x="23" y="6" width="2" height="6" fill="#06b6d4"/>
+          <rect x="21" y="4" width="2" height="2" fill="#cffafe"/>
+          <rect x="23" y="10" width="2" height="2" fill="#0891b2"/>
         </g>
 
-        <!-- Mining particle sparks -->
+        <!-- Ore sparks at pickaxe impact point -->
         <g id="mining-sparks">
           <animate
             attributeName="opacity"
@@ -517,14 +481,14 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
             dur="{s_dur}"
             repeatCount="indefinite"
           />
-          <rect x="19" y="16" width="2" height="2" fill="#67e8f9">
-            <animate attributeName="y" values="18;12;16" dur="0.45s" repeatCount="indefinite"/>
+          <rect x="21" y="18" width="2" height="2" fill="#67e8f9">
+            <animate attributeName="y" values="20;13;18" dur="0.45s" repeatCount="indefinite"/>
           </rect>
-          <rect x="23" y="14" width="2" height="2" fill="#fef08a">
-            <animate attributeName="x" values="21;26;22" dur="0.45s" repeatCount="indefinite"/>
+          <rect x="25" y="16" width="2" height="2" fill="#fef08a">
+            <animate attributeName="x" values="23;28;24" dur="0.45s" repeatCount="indefinite"/>
           </rect>
-          <rect x="22" y="20" width="2" height="2" fill="#4ade80">
-            <animate attributeName="y" values="20;15;21" dur="0.5s" repeatCount="indefinite"/>
+          <rect x="23" y="21" width="2" height="2" fill="#4ade80">
+            <animate attributeName="y" values="22;16;22" dur="0.5s" repeatCount="indefinite"/>
           </rect>
         </g>
       </g>
@@ -552,36 +516,36 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
         <!-- Ground shadow -->
         <rect x="2" y="27" width="12" height="2" fill="#000000" opacity="0.45"/>
 
-        <!-- Creeper Head (14x12 px) -->
-        <rect x="1" y="0" width="14" height="12" fill="#4ea832"/>
-        <rect x="1" y="0" width="4" height="2" fill="#68c947"/>
-        <rect x="9" y="0" width="4" height="2" fill="#3a8523"/>
-        <rect x="13" y="2" width="2" height="8" fill="#33751e"/>
-        <rect x="3" y="10" width="2" height="2" fill="#3a8523"/>
+        <!-- 8x7 Creeper Head (16x14 px) -->
+        <rect x="0" y="0" width="16" height="14" fill="#4ba630"/>
+        <rect x="0" y="0" width="4" height="2" fill="#62c443"/>
+        <rect x="10" y="0" width="4" height="2" fill="#398523"/>
+        <rect x="14" y="2" width="2" height="10" fill="#31701d"/>
+        <rect x="4" y="12" width="2" height="2" fill="#398523"/>
         <!-- Iconic Creeper Face -->
-        <rect x="3" y="3" width="3" height="3" fill="#0e140d"/>
-        <rect x="10" y="3" width="3" height="3" fill="#0e140d"/>
-        <rect x="6" y="6" width="4" height="2" fill="#0e140d"/>
-        <rect x="4" y="8" width="2" height="3" fill="#0e140d"/>
-        <rect x="10" y="8" width="2" height="3" fill="#0e140d"/>
-        <rect x="6" y="8" width="4" height="2" fill="#0e140d"/>
+        <rect x="2" y="4" width="4" height="4" fill="#0d120c"/>
+        <rect x="10" y="4" width="4" height="4" fill="#0d120c"/>
+        <rect x="6" y="8" width="4" height="2" fill="#0d120c"/>
+        <rect x="4" y="10" width="8" height="2" fill="#0d120c"/>
+        <rect x="4" y="12" width="2" height="2" fill="#0d120c"/>
+        <rect x="10" y="12" width="2" height="2" fill="#0d120c"/>
 
         <!-- Torso -->
-        <rect x="3" y="12" width="10" height="10" fill="#46992c"/>
-        <rect x="3" y="12" width="2" height="10" fill="#5cb83d"/>
-        <rect x="11" y="12" width="2" height="10" fill="#31701d"/>
-        <rect x="5" y="14" width="4" height="3" fill="#3a8523"/>
+        <rect x="3" y="14" width="10" height="9" fill="#42942a"/>
+        <rect x="3" y="14" width="2" height="9" fill="#55b538"/>
+        <rect x="11" y="14" width="2" height="9" fill="#2e6e1c"/>
+        <rect x="5" y="16" width="4" height="3" fill="#398523"/>
 
-        <!-- 4 Stubby Feet -->
-        <rect x="2" y="22" width="5" height="5" fill="#3a8523"/>
-        <rect x="9" y="22" width="5" height="5" fill="#2e6b1b"/>
-        <rect x="2" y="25" width="2" height="2" fill="#1c4510"/>
-        <rect x="5" y="25" width="2" height="2" fill="#1c4510"/>
-        <rect x="9" y="25" width="2" height="2" fill="#1c4510"/>
-        <rect x="12" y="25" width="2" height="2" fill="#1c4510"/>
+        <!-- 4 Blocky Feet -->
+        <rect x="2" y="23" width="5" height="5" fill="#398523"/>
+        <rect x="9" y="23" width="5" height="5" fill="#2b661a"/>
+        <rect x="2" y="26" width="2" height="2" fill="#1c4510"/>
+        <rect x="5" y="26" width="2" height="2" fill="#1c4510"/>
+        <rect x="9" y="26" width="2" height="2" fill="#1c4510"/>
+        <rect x="12" y="26" width="2" height="2" fill="#1c4510"/>
 
-        <!-- Subtle white hiss-charge flash overlay -->
-        <rect x="1" y="0" width="14" height="27" fill="#ffffff" opacity="0">
+        <!-- Hiss charge flash overlay -->
+        <rect x="0" y="0" width="16" height="28" fill="#ffffff" opacity="0">
           <animate
             attributeName="opacity"
             values="{c_flash}"
@@ -598,50 +562,23 @@ def _build_steve_and_creeper(calendar: ContributionCalendar) -> str:
 
 def render_svg(calendar: ContributionCalendar) -> str:
     """Render the complete animated Minecraft contribution graph SVG."""
-    grid_pixel_w = calendar.num_weeks * CELL_STEP - BLOCK_GAP
     grid_pixel_h = 7 * CELL_STEP - BLOCK_GAP
 
-    # Build cave border pixels along top & bottom edges
-    cave_frame_rects: list[str] = []
-    for x in range(0, SVG_WIDTH, 16):
-        shade = "#121720" if (x // 16) % 2 == 0 else "#161c26"
-        cave_frame_rects.append(
-            f'<rect x="{x}" y="0" width="16" height="6" fill="{shade}"/>'
-        )
-        cave_frame_rects.append(
-            f'<rect x="{x}" y="{SVG_HEIGHT - 6}" width="16" height="6" fill="{shade}"/>'
-        )
-    # Stalactites hanging subtly on left/right top corners
-    stalactite_xs = [28, 188, 364, 556, 740, 884]
-    for sx in stalactite_xs:
-        cave_frame_rects.append(
-            f'<rect x="{sx}" y="6" width="6" height="4" fill="#161c26"/>'
-            f'<rect x="{sx + 2}" y="10" width="2" height="4" fill="#121720"/>'
-        )
-
-    # Month labels (skip overlapping very-short leading partial month if < 2 weeks)
     month_texts: list[str] = []
     for m in calendar.months:
         if m.total_weeks < 2 and m.week_index == 0:
             continue
         mx = GRID_X + m.week_index * CELL_STEP
         month_texts.append(
-            f'<text x="{mx}" y="{GRID_Y - 8}" class="mc-label">{escape(m.name)}</text>'
+            f'<text x="{mx}" y="{GRID_Y - 26}" class="gh-label">{escape(m.name)}</text>'
         )
 
-    # Weekday labels
-    day_labels = [
-        (1, "Mon"),
-        (3, "Wed"),
-        (5, "Fri"),
-    ]
     weekday_texts = [
-        f'<text x="{GRID_X - 8}" y="{GRID_Y + row * CELL_STEP + 11}" '
-        f'text-anchor="end" class="mc-label">{label}</text>'
-        for row, label in day_labels
+        f'<text x="{GRID_X - 8}" y="{GRID_Y + row * CELL_STEP + 10}" '
+        f'text-anchor="end" class="gh-label">{label}</text>'
+        for row, label in ((1, "Mon"), (3, "Wed"), (5, "Fri"))
     ]
 
-    # Contribution block tiles
     block_uses: list[str] = []
     for day in calendar.days:
         bx, by = _cell_xy(day.week_index, day.weekday)
@@ -653,19 +590,18 @@ def render_svg(calendar: ContributionCalendar) -> str:
             f"<title>{tooltip}</title></use>"
         )
 
-    # Legend blocks at bottom right
-    legend_y = GRID_Y + grid_pixel_h + 24
-    legend_start_x = SVG_WIDTH - 178
+    legend_y = GRID_Y + grid_pixel_h + 18
+    legend_start_x = SVG_WIDTH - 148
     legend_items: list[str] = [
-        f'<text x="{legend_start_x - 8}" y="{legend_y + 11}" '
-        f'text-anchor="end" class="mc-label">Less</text>'
+        f'<text x="{legend_start_x - 8}" y="{legend_y + 10}" '
+        f'text-anchor="end" class="gh-label">Less</text>'
     ]
     for lvl in range(5):
-        lx = legend_start_x + lvl * 18
+        lx = legend_start_x + lvl * 16
         legend_items.append(f'<use href="#block-{lvl}" x="{lx}" y="{legend_y}"/>')
     legend_items.append(
-        f'<text x="{legend_start_x + 5 * 18 + 2}" y="{legend_y + 11}" '
-        f'class="mc-label">More</text>'
+        f'<text x="{legend_start_x + 5 * 16 + 4}" y="{legend_y + 10}" '
+        f'class="gh-label">More</text>'
     )
 
     total_str = f"{calendar.total_contributions:,} contributions in the last year"
@@ -678,58 +614,31 @@ def render_svg(calendar: ContributionCalendar) -> str:
      shape-rendering="crispEdges"
      role="img"
      aria-label="{safe_user} Minecraft animated contribution graph">
-  <title>{safe_user} Minecraft Contribution Cave</title>
+  <title>{safe_user} Minecraft Contribution Graph</title>
   <style>
-    .mc-title {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
-      font-size: 13px;
-      font-weight: 700;
-      fill: #e6edf3;
-      letter-spacing: 0.6px;
-    }}
-    .mc-sub {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
-      font-size: 11px;
+    .gh-title {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 14px;
       font-weight: 600;
-      fill: #7ee787;
+      fill: #e6edf3;
     }}
-    .mc-label {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
-      font-size: 10px;
+    .gh-label {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 11px;
       fill: #8b949e;
-    }}
-    .mc-hint {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
-      font-size: 10px;
-      fill: #6e7681;
     }}
   </style>
 
   <defs>
     {_build_block_defs()}
-    {_build_torch_defs()}
   </defs>
 
-  <!-- Dark cave background blending with GitHub dark mode -->
-  <rect x="0" y="0" width="{SVG_WIDTH}" height="{SVG_HEIGHT}" rx="6" ry="6" fill="#0d1117"/>
-  <rect x="1" y="1" width="{SVG_WIDTH - 2}" height="{SVG_HEIGHT - 2}" rx="5" ry="5" fill="#0b0e14" stroke="#21262d" stroke-width="1"/>
-
-  <!-- Cave ceiling & bedrock floor tiles -->
-  <g id="cave-frame">
-    {"".join(cave_frame_rects)}
-  </g>
-
-  <!-- Wall torches -->
-  <use href="#cave-torch" x="16" y="22"/>
-  <use href="#cave-torch" x="{SVG_WIDTH - 24}" y="22"/>
+  <!-- Clean GitHub-dark card frame -->
+  <rect x="0.5" y="0.5" width="{SVG_WIDTH - 1}" height="{SVG_HEIGHT - 1}" rx="6" ry="6" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
 
   <!-- Header -->
-  <use href="#block-4" x="48" y="22"/>
-  <text x="70" y="34" class="mc-title">{safe_user} // Contribution Cave</text>
-  <text x="{SVG_WIDTH - 40}" y="34" text-anchor="end" class="mc-sub">{escape(total_str)}</text>
-
-  <!-- Cave grid backdrop -->
-  <rect x="{GRID_X - 6}" y="{GRID_Y - 6}" width="{grid_pixel_w + 12}" height="{grid_pixel_h + 12}" rx="3" fill="#0d1117" stroke="#1b222c" stroke-width="1"/>
+  <use href="#grass-icon" x="18" y="14"/>
+  <text x="42" y="27" class="gh-title">{escape(total_str)}</text>
 
   <!-- Month & weekday labels -->
   <g id="month-labels">
@@ -739,17 +648,14 @@ def render_svg(calendar: ContributionCalendar) -> str:
     {"".join(weekday_texts)}
   </g>
 
-  <!-- 52/53x7 Minecraft Block Contribution Grid -->
+  <!-- Pixelated Minecraft Grid & Characters -->
   <g id="contribution-grid">
     {"".join(block_uses)}
   </g>
 
-  <!-- Animated Minecraft Characters -->
   {_build_steve_and_creeper(calendar)}
 
-  <!-- Footer Legend -->
   <g id="legend">
-    <text x="{GRID_X}" y="{legend_y + 11}" class="mc-hint">Deepslate · Coal · Moss · Emerald · Diamond</text>
     {"".join(legend_items)}
   </g>
 </svg>
