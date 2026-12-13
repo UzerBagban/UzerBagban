@@ -1,4 +1,4 @@
-name: Update Minecraft Contribution Graph
+name: Update Pac-Man Contribution Graph
 
 on:
   schedule:
@@ -8,15 +8,15 @@ on:
     branches:
       - main
     paths:
-      - "scripts/generate_minecraft_svg.py"
-      - ".github/workflows/minecraft-contributions.yml"
+      - "scripts/generate_pacman_svg.py"
+      - ".github/workflows/pacman-contributions.yml"
 
 permissions:
   contents: write
 
 jobs:
   generate:
-    name: Generate Minecraft SVG
+    name: Generate Pac-Man SVG
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,19 +27,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Generate Minecraft contribution graph
+      - name: Generate Pac-Man contribution graph
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/generate_minecraft_svg.py
+        run: python scripts/generate_pacman_svg.py
 
       - name: Commit and push updated SVG
         run: |
-          if [ -n "$(git status --porcelain assets/minecraft-contributions.svg)" ]; then
+          if [ -n "$(git status --porcelain assets/pacman-contributions.svg)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add assets/minecraft-contributions.svg
-            git commit -m "chore: update minecraft contribution graph"
+            git add assets/pacman-contributions.svg
+            git commit -m "chore: update pacman contribution graph"
             git push
           else
-            echo "No changes to assets/minecraft-contributions.svg"
+            echo "No changes to assets/pacman-contributions.svg"
           fi
