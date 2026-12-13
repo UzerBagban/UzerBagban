@@ -134,6 +134,7 @@ class SimulationResult:
     ghost_positions: dict[str, list[tuple[int, int]]]
     ghost_modes: dict[str, list[str]]  # "normal" | "frightened" | "flash" | "eyes"
     ghosts_eaten_count: int
+    won: bool
 
 
 def fetch_contribution_calendar(username: str, token: str) -> ContributionCalendar:
@@ -748,7 +749,7 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
                 ghost_modes[g.name].append(g.mode)
 
     num_ticks = len(pac_positions)
-    duration_sec = max(16.0, min(32.0, num_ticks / 5.5))
+    duration_sec = max(18.0, min(34.0, num_ticks / 5.5 + 2.5))
 
     return SimulationResult(
         num_ticks=num_ticks,
@@ -760,6 +761,7 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
         ghost_positions=ghost_positions,
         ghost_modes=ghost_modes,
         ghosts_eaten_count=ghosts_eaten_count,
+        won=(len(pellets) == 0),
     )
 
 
@@ -950,10 +952,10 @@ def _build_sprite_defs() -> str:
 
 
 def _tick_to_keytime(tick: int, num_ticks: int) -> float:
-    """Map simulation tick [0..num_ticks-1] into [0.0000, 0.9600], leaving 1.0000 for hold."""
+    """Map simulation tick [0..num_ticks-1] into [0.0000, 0.9000], leaving [0.905..0.985] for end banner."""
     if num_ticks <= 1:
         return 0.0
-    return (tick / (num_ticks - 1)) * 0.9600
+    return (tick / (num_ticks - 1)) * 0.9000
 
 
 def _build_actors_svg(sim: SimulationResult) -> str:
@@ -961,8 +963,8 @@ def _build_actors_svg(sim: SimulationResult) -> str:
     n = sim.num_ticks
     dur_str = f"{sim.duration_sec:.2f}s"
 
-    # Build timeline scaled into [0.0000 .. 0.9600] plus an explicit hold frame at 1.0000.
-    # Guarantees >=2 valid keyTimes even when n == 1 and ensures late pellets vanish before respawn.
+    # Build timeline scaled into [0.0000 .. 0.9000] plus an explicit hold frame at 1.0000.
+    # Guarantees >=2 valid keyTimes even when n == 1 and leaves time for YOU WIN / GAME OVER.
     base_times = [_tick_to_keytime(i, n) for i in range(n)]
     t_vals = [f"{t:.4f}" for t in base_times] + ["1.0000"]
     t_str = "; ".join(t_vals)
@@ -1159,6 +1161,22 @@ def render_svg(calendar: ContributionCalendar) -> str:
     maze_w = grid_pixel_w + 16
     maze_h = grid_pixel_h + 16
 
+    banner_label = "YOU WIN!" if sim.won else "GAME OVER"
+    banner_color = "#ffff00" if sim.won else "#ff2a2a"
+    banner_border = "#ffd84d" if sim.won else "#ff2a2a"
+    banner_w = 188
+    banner_h = 34
+    banner_x = maze_x + (maze_w - banner_w) // 2
+    banner_y = maze_y + (maze_h - banner_h) // 2
+
+    maze_flash_anim = (
+        f'<animate attributeName="stroke" values="#2121ff;#ffffff;#2121ff;#ffffff;#2121ff;#2121ff" '
+        f'keyTimes="0.0000;0.9050;0.9250;0.9450;0.9850;1.0000" calcMode="discrete" '
+        f'dur="{dur_str}" repeatCount="indefinite"/>'
+        if sim.won
+        else ""
+    )
+
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg"
      viewBox="0 0 {SVG_WIDTH} {SVG_HEIGHT}"
      width="{SVG_WIDTH}"
@@ -1190,6 +1208,12 @@ def render_svg(calendar: ContributionCalendar) -> str:
       font-size: 11px;
       fill: #c9d1d9;
     }}
+    .arcade-banner-text {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 2px;
+    }}
   </style>
 
   <defs>
@@ -1213,7 +1237,9 @@ def render_svg(calendar: ContributionCalendar) -> str:
   </g>
 
   <!-- Classic Neon-Blue Double-Line Pac-Man Maze Border -->
-  <rect x="{maze_x}" y="{maze_y}" width="{maze_w}" height="{maze_h}" rx="4" ry="4" fill="#06090f" stroke="#2121ff" stroke-width="2"/>
+  <rect x="{maze_x}" y="{maze_y}" width="{maze_w}" height="{maze_h}" rx="4" ry="4" fill="#06090f" stroke="#2121ff" stroke-width="2">
+    {maze_flash_anim}
+  </rect>
   <rect x="{maze_x + 3}" y="{maze_y + 3}" width="{maze_w - 6}" height="{maze_h - 6}" rx="2" ry="2" fill="none" stroke="#1919a6" stroke-width="1"/>
 
   <!-- Contribution Pellets, Cherries, Power Pellets, and Maze Walls -->
@@ -1223,6 +1249,13 @@ def render_svg(calendar: ContributionCalendar) -> str:
 
   <!-- Pac-Man + All 4 Classic Ghosts -->
   {_build_actors_svg(sim)}
+
+  <!-- End-of-Round Arcade Overlay (YOU WIN! / GAME OVER) before restart -->
+  <g id="end-banner" opacity="0">
+    <animate attributeName="opacity" values="0;1;0" keyTimes="0.0000;0.9050;0.9850" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+    <rect x="{banner_x}" y="{banner_y}" width="{banner_w}" height="{banner_h}" rx="4" ry="4" fill="#06090f" stroke="{banner_border}" stroke-width="2"/>
+    <text x="{banner_x + banner_w // 2}" y="{banner_y + 23}" text-anchor="middle" fill="{banner_color}" class="arcade-banner-text">{banner_label}</text>
+  </g>
 
   <!-- Footer: Ghost Roles & Legend -->
   <g id="ghost-roles">
