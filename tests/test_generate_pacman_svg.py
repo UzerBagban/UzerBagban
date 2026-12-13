@@ -143,16 +143,18 @@ class TestPacmanSimulation(unittest.TestCase):
         for name in ("blinky", "pinky", "inky", "clyde"):
             self.assertNotEqual(early_sim.ghost_positions[name][0], early_sim.pac_positions[0])
 
-        for nw in (1, 3):
-            tiny_cal = _make_sample_calendar(active_coords=[(0, 2, 3, 2)], num_weeks=nw)
+        for nw, coords in ((1, [(0, 2, 3, 2)]), (1, [(0, 4, 5, 2)]), (3, [(0, 2, 3, 2)])):
+            tiny_cal = _make_sample_calendar(active_coords=coords, num_weeks=nw)
             tiny_sim = pac.simulate_pacman_game(tiny_cal)
             for name in ("blinky", "pinky", "inky", "clyde"):
                 self.assertNotEqual(tiny_sim.ghost_positions[name][0], tiny_sim.pac_positions[0])
-                for gx, gy in tiny_sim.ghost_positions[name]:
+                for i, (gx, gy) in enumerate(tiny_sim.ghost_positions[name]):
                     self.assertGreaterEqual(gx, 0)
                     self.assertLess(gx, nw)
                     self.assertGreaterEqual(gy, 0)
                     self.assertLess(gy, 7)
+                    if tiny_sim.ghost_modes[name][i] == "normal":
+                        self.assertNotEqual((gx, gy), tiny_sim.pac_positions[i])
 
     def test_late_pellets_vanish_before_respawn_and_eyes_avoid_diagonal_svg(self) -> None:
         cal = _make_sample_calendar()
@@ -179,28 +181,52 @@ class TestPacmanSimulation(unittest.TestCase):
                 dy = abs(pts[i][1] - pts[i - 1][1])
                 self.assertTrue(dx == 0 or dy == 0, f"{name} moved diagonally at SVG frame {i}: {pts[i-1]} -> {pts[i]}")
 
-    def test_eyes_respawn_does_not_overlap_pacman_at_ghost_home(self) -> None:
-        # Force ghost_home collision scenario across dense power-pellet seeds
+    def test_eyes_respawn_does_not_overlap_or_skip_eyes_state(self) -> None:
+        # Explicit reproduction of ghost eaten within 2 steps of ghost_home + 50 fuzz seeds
         import random
 
+        cases: list[pac.ContributionCalendar] = [
+            _make_sample_calendar(active_coords=[(0, 3, 5, 4), (3, 1, 5, 4), (6, 3, 5, 2)], num_weeks=53)
+        ]
         rng = random.Random(123)
         for _ in range(50):
             coords = [
                 (rng.randrange(53), rng.randrange(7), 5, 4 if rng.random() < 0.35 else 2)
                 for _ in range(25)
             ]
-            # Deduplicate coordinates
             dedup = {(w, r): (w, r, c, l) for w, r, c, l in coords}
-            cal = _make_sample_calendar(active_coords=list(dedup.values()), num_weeks=53)
+            cases.append(_make_sample_calendar(active_coords=list(dedup.values()), num_weeks=53))
+
+        for cal in cases:
             sim = pac.simulate_pacman_game(cal)
+            root = _assert_valid_svg(self, pac.render_svg(cal))
             for name in ("blinky", "pinky", "inky", "clyde"):
+                pos = sim.ghost_positions[name]
+                modes = sim.ghost_modes[name]
                 for i in range(sim.num_ticks):
-                    if sim.ghost_modes[name][i] == "normal":
+                    if modes[i] == "normal":
                         self.assertNotEqual(
-                            sim.ghost_positions[name][i],
+                            pos[i],
                             sim.pac_positions[i],
                             f"{name} overlapped Pac-Man in normal mode at tick {i}",
                         )
+                    if i > 0:
+                        dx = abs(pos[i][0] - pos[i - 1][0])
+                        dy = abs(pos[i][1] - pos[i - 1][1])
+                        limit = 2 if (modes[i] == "eyes" or modes[i - 1] == "eyes") else 1
+                        self.assertLessEqual(
+                            dx + dy,
+                            limit,
+                            f"{name} jumped {dx + dy} tiles at tick {i}: {modes[i-1]}->{modes[i]}",
+                        )
+                actor = root.find(f".//*[@id='ghost-{name}-actor']")
+                assert actor is not None
+                trans = next(el for el in actor if el.tag.endswith("animateTransform"))
+                pts = [tuple(int(n) for n in p.split()) for p in trans.attrib["values"].split(";")]
+                for i in range(1, len(pts)):
+                    dx = abs(pts[i][0] - pts[i - 1][0])
+                    dy = abs(pts[i][1] - pts[i - 1][1])
+                    self.assertTrue(dx == 0 or dy == 0, f"{name} diagonal SVG jump at frame {i}")
 
 
 if __name__ == "__main__":

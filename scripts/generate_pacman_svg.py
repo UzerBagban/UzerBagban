@@ -692,14 +692,20 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
                 fright_timer = 10
                 _activate_frightened_mode(ghosts, was_frightened=was_frightened)
 
+        just_eaten: set[str] = set()
         for g in ghosts:
             if g.mode == "frightened" and (g.x, g.y) == (px, py):
                 g.mode = "eyes"
                 ghosts_eaten_count += 1
+                just_eaten.add(g.name)
 
         for g in ghosts:
-            if tick < g.release_tick:
+            if g.name in just_eaten:
                 continue
+            if tick < g.release_tick:
+                if (g.x, g.y) != (px, py):
+                    continue
+                g.release_tick = tick
             if g.mode == "eyes":
                 for _ in range(2):
                     if (g.x, g.y) == ghost_home:
