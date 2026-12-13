@@ -1,4 +1,4 @@
-![Minecraft Contribution Graph](./assets/minecraft-contributions.svg)
+![Pac-Man Contribution Graph](./assets/pacman-contributions.svg)
 
 # 👋 About Me
 
