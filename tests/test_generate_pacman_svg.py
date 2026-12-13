@@ -137,11 +137,17 @@ class TestPacmanSimulation(unittest.TestCase):
         self.assertEqual(len(dense_sim.walls), 0)
         _assert_valid_svg(self, pac.render_svg(dense_cal))
 
-        # Tiny 1-week and 3-week calendars must not place spawns out of bounds
+        # Tiny 1-week, 3-week, and early-active 53-week calendars must not spawn/overlap Pac-Man
+        early_cal = _make_sample_calendar(active_coords=[(0, 3, 3, 2)], num_weeks=53)
+        early_sim = pac.simulate_pacman_game(early_cal)
+        for name in ("blinky", "pinky", "inky", "clyde"):
+            self.assertNotEqual(early_sim.ghost_positions[name][0], early_sim.pac_positions[0])
+
         for nw in (1, 3):
             tiny_cal = _make_sample_calendar(active_coords=[(0, 2, 3, 2)], num_weeks=nw)
             tiny_sim = pac.simulate_pacman_game(tiny_cal)
             for name in ("blinky", "pinky", "inky", "clyde"):
+                self.assertNotEqual(tiny_sim.ghost_positions[name][0], tiny_sim.pac_positions[0])
                 for gx, gy in tiny_sim.ghost_positions[name]:
                     self.assertGreaterEqual(gx, 0)
                     self.assertLess(gx, nw)
@@ -172,6 +178,29 @@ class TestPacmanSimulation(unittest.TestCase):
                 dx = abs(pts[i][0] - pts[i - 1][0])
                 dy = abs(pts[i][1] - pts[i - 1][1])
                 self.assertTrue(dx == 0 or dy == 0, f"{name} moved diagonally at SVG frame {i}: {pts[i-1]} -> {pts[i]}")
+
+    def test_eyes_respawn_does_not_overlap_pacman_at_ghost_home(self) -> None:
+        # Force ghost_home collision scenario across dense power-pellet seeds
+        import random
+
+        rng = random.Random(123)
+        for _ in range(50):
+            coords = [
+                (rng.randrange(53), rng.randrange(7), 5, 4 if rng.random() < 0.35 else 2)
+                for _ in range(25)
+            ]
+            # Deduplicate coordinates
+            dedup = {(w, r): (w, r, c, l) for w, r, c, l in coords}
+            cal = _make_sample_calendar(active_coords=list(dedup.values()), num_weeks=53)
+            sim = pac.simulate_pacman_game(cal)
+            for name in ("blinky", "pinky", "inky", "clyde"):
+                for i in range(sim.num_ticks):
+                    if sim.ghost_modes[name][i] == "normal":
+                        self.assertNotEqual(
+                            sim.ghost_positions[name][i],
+                            sim.pac_positions[i],
+                            f"{name} overlapped Pac-Man in normal mode at tick {i}",
+                        )
 
 
 if __name__ == "__main__":

@@ -478,12 +478,17 @@ def _choose_pacman_move(
 
 
 def _nearest_open(
-    tx: int, ty: int, walls: frozenset[tuple[int, int]], num_weeks: int
+    tx: int,
+    ty: int,
+    walls: frozenset[tuple[int, int]],
+    num_weeks: int,
+    exclude: set[tuple[int, int]] | None = None,
 ) -> tuple[int, int]:
-    """Clamp (tx, ty) inside bounds and snap to nearest non-wall cell."""
+    """Clamp (tx, ty) inside bounds and snap to nearest non-wall cell not in exclude."""
+    blocked = walls | (exclude or set())
     cx = max(0, min(num_weeks - 1, tx))
     cy = max(0, min(NUM_ROWS - 1, ty))
-    if (cx, cy) not in walls:
+    if (cx, cy) not in blocked:
         return (cx, cy)
     queue: deque[tuple[int, int]] = deque([(cx, cy)])
     visited: set[tuple[int, int]] = {(cx, cy)}
@@ -492,10 +497,12 @@ def _nearest_open(
         for dx, dy in DIRS:
             nx, ny = x + dx, y + dy
             if _in_bounds(nx, ny, num_weeks) and (nx, ny) not in visited:
-                if (nx, ny) not in walls:
+                if (nx, ny) not in blocked:
                     return (nx, ny)
                 visited.add((nx, ny))
                 queue.append((nx, ny))
+    if exclude:
+        return _nearest_open(tx, ty, walls, num_weeks, exclude=None)
     return (0, 0)
 
 
@@ -631,11 +638,13 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
     px, py = _nearest_open(start_x, start_y, walls, num_weeks)
     pdx, pdy = 1, 0
 
-    ghost_home = _nearest_open(ghost_home[0], ghost_home[1], walls, num_weeks)
-    b_spawn = _nearest_open(min(num_weeks - 1, start_x + 14), 0, walls, num_weeks)
-    p_spawn = _nearest_open(ghost_home[0] - 1, 3, walls, num_weeks)
-    i_spawn = _nearest_open(ghost_home[0], 3, walls, num_weeks)
-    c_spawn = _nearest_open(ghost_home[0] + 1, 3, walls, num_weeks)
+    pac_excl = {(px, py)}
+    home_seed_x = ghost_home[0] if (ghost_home[0], 3) != (px, py) else min(num_weeks - 1, px + max(1, num_weeks // 2))
+    ghost_home = _nearest_open(home_seed_x, 3, walls, num_weeks, exclude=pac_excl)
+    b_spawn = _nearest_open(min(num_weeks - 1, start_x + 14), 0, walls, num_weeks, exclude=pac_excl)
+    p_spawn = _nearest_open(ghost_home[0] - 1, 3, walls, num_weeks, exclude=pac_excl)
+    i_spawn = _nearest_open(ghost_home[0], 3, walls, num_weeks, exclude=pac_excl)
+    c_spawn = _nearest_open(ghost_home[0] + 1, 3, walls, num_weeks, exclude=pac_excl)
     clyde_corner = _nearest_open(1, NUM_ROWS - 1, walls, num_weeks)
 
     ghosts = [
@@ -694,13 +703,15 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
             if g.mode == "eyes":
                 for _ in range(2):
                     if (g.x, g.y) == ghost_home:
-                        g.mode = "normal"
-                        g.retreating = False
+                        if (px, py) != ghost_home:
+                            g.mode = "normal"
+                            g.retreating = False
                         break
                     _step_ghost(g, ghost_home, px, py, walls, num_weeks)
                     if (g.x, g.y) == ghost_home:
-                        g.mode = "normal"
-                        g.retreating = False
+                        if (px, py) != ghost_home:
+                            g.mode = "normal"
+                            g.retreating = False
                         break
             elif g.mode == "frightened":
                 if tick % 2 == 1:
@@ -1005,7 +1016,7 @@ def _build_actors_svg(sim: SimulationResult) -> str:
                     g_times_list.append(f"{t_mid:.4f}")
                     cx, cy = _cell_xy(corner[0], corner[1])
                     g_pos_list.append(f"{cx - 1} {cy - 1}")
-                    g_modes_list.append(gm)
+                    g_modes_list.append("eyes" if modes[idx - 1] == "eyes" else gm)
             g_times_list.append(f"{base_times[idx]:.4f}")
             cx, cy = _cell_xy(gx, gy)
             g_pos_list.append(f"{cx - 1} {cy - 1}")
