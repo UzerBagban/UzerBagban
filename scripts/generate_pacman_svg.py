@@ -348,25 +348,31 @@ def _bfs_ghost_step(
     target: tuple[int, int],
     walls: frozenset[tuple[int, int]],
     num_weeks: int,
+    avoid_tile: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     """Choose the next 1-tile corridor move toward target via BFS without 180 U-turns."""
     start = (ghost.x, ghost.y)
     reverse_dir = (-ghost.dx, -ghost.dy)
 
-    valid_dirs: list[tuple[int, int]] = []
-    for dx, dy in DIRS:
-        nx, ny = ghost.x + dx, ghost.y + dy
-        if not _in_bounds(nx, ny, num_weeks) or (nx, ny) in walls:
-            continue
-        if (dx, dy) == reverse_dir:
-            continue
-        valid_dirs.append((dx, dy))
-
-    if not valid_dirs:
+    def _allowed_dirs(allow_reverse: bool, allow_avoid: bool) -> list[tuple[int, int]]:
+        dirs: list[tuple[int, int]] = []
         for dx, dy in DIRS:
             nx, ny = ghost.x + dx, ghost.y + dy
-            if _in_bounds(nx, ny, num_weeks) and (nx, ny) not in walls:
-                valid_dirs.append((dx, dy))
+            if not _in_bounds(nx, ny, num_weeks) or (nx, ny) in walls:
+                continue
+            if not allow_reverse and (dx, dy) == reverse_dir:
+                continue
+            if not allow_avoid and avoid_tile is not None and (nx, ny) == avoid_tile:
+                continue
+            dirs.append((dx, dy))
+        return dirs
+
+    valid_dirs = (
+        _allowed_dirs(allow_reverse=False, allow_avoid=False)
+        or _allowed_dirs(allow_reverse=True, allow_avoid=False)
+        or _allowed_dirs(allow_reverse=False, allow_avoid=True)
+        or _allowed_dirs(allow_reverse=True, allow_avoid=True)
+    )
 
     if not valid_dirs:
         return (0, 0)
@@ -565,13 +571,23 @@ def _step_ghost(
             key=lambda d: (ghost.x + d[0] - px) ** 2 + (ghost.y + d[1] - py) ** 2,
         )
     else:
-        dx, dy = _bfs_ghost_step(ghost, target, walls, num_weeks)
+        avoid = (px, py) if ghost.mode == "normal" else None
+        dx, dy = _bfs_ghost_step(ghost, target, walls, num_weeks, avoid_tile=avoid)
 
     if (dx, dy) != (0, 0):
         ghost.x += dx
         ghost.y += dy
         ghost.dx = dx
         ghost.dy = dy
+
+
+def _activate_frightened_mode(ghosts: list[GhostState], was_frightened: bool) -> None:
+    """Switch active non-eaten ghosts to frightened mode on Power Pellet pickup."""
+    for g in ghosts:
+        if g.mode != "eyes":
+            if not was_frightened:
+                g.dx, g.dy = -g.dx, -g.dy
+            g.mode = "frightened"
 
 
 def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
@@ -591,54 +607,62 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
         last_x = max(x for x, _ in pellets)
         start_x = max(0, first_x - 2)
         start_y = 3
-        mid_x = max(2, min(num_weeks - 3, (first_x + last_x) // 2))
+        mid_x = max(0, min(num_weeks - 1, (first_x + last_x) // 2))
     else:
         start_x, start_y = 0, 3
-        mid_x = num_weeks // 2
+        mid_x = max(0, min(num_weeks - 1, num_weeks // 2))
 
     ghost_home = (mid_x, 3)
     protected = {
-        (start_x, start_y),
-        (max(0, num_weeks - 2), 0),
-        (1, NUM_ROWS - 1),
-        (mid_x - 1, 3),
-        (mid_x, 3),
-        (mid_x + 1, 3),
-        (mid_x, 2),
-        (mid_x, 4),
+        (max(0, min(num_weeks - 1, x)), max(0, min(NUM_ROWS - 1, y)))
+        for x, y in (
+            (start_x, start_y),
+            (num_weeks - 2, 0),
+            (1, NUM_ROWS - 1),
+            (mid_x - 1, 3),
+            (mid_x, 3),
+            (mid_x + 1, 3),
+            (mid_x, 2),
+            (mid_x, 4),
+        )
     }
     walls = _build_maze_walls(num_weeks, active_cells, protected)
 
     px, py = _nearest_open(start_x, start_y, walls, num_weeks)
     pdx, pdy = 1, 0
 
+    ghost_home = _nearest_open(ghost_home[0], ghost_home[1], walls, num_weeks)
     b_spawn = _nearest_open(min(num_weeks - 1, start_x + 14), 0, walls, num_weeks)
+    p_spawn = _nearest_open(ghost_home[0] - 1, 3, walls, num_weeks)
+    i_spawn = _nearest_open(ghost_home[0], 3, walls, num_weeks)
+    c_spawn = _nearest_open(ghost_home[0] + 1, 3, walls, num_weeks)
     clyde_corner = _nearest_open(1, NUM_ROWS - 1, walls, num_weeks)
 
     ghosts = [
         GhostState("blinky", b_spawn[0], b_spawn[1], -1, 0, "normal", 0, (num_weeks - 1, 0)),
-        GhostState("pinky", ghost_home[0] - 1, 3, -1, 0, "normal", 2, (0, 0)),
-        GhostState("inky", ghost_home[0], 3, 1, 0, "normal", 5, (num_weeks - 1, NUM_ROWS - 1)),
-        GhostState("clyde", ghost_home[0] + 1, 3, -1, 0, "normal", 8, clyde_corner),
+        GhostState("pinky", p_spawn[0], p_spawn[1], -1, 0, "normal", 2, (0, 0)),
+        GhostState("inky", i_spawn[0], i_spawn[1], 1, 0, "normal", 5, (num_weeks - 1, NUM_ROWS - 1)),
+        GhostState("clyde", c_spawn[0], c_spawn[1], -1, 0, "normal", 8, clyde_corner),
     ]
-
-    pac_positions: list[tuple[int, int]] = [(px, py)]
-    pac_angles: list[int] = [_direction_angle(pdx, pdy)]
-    eaten_pellets: dict[tuple[int, int], int] = {}
-    ghost_positions: dict[str, list[tuple[int, int]]] = {
-        g.name: [(g.x, g.y)] for g in ghosts
-    }
-    ghost_modes: dict[str, list[str]] = {g.name: [g.mode] for g in ghosts}
 
     fright_timer = 0
     ghosts_eaten_count = 0
     max_ticks = 180
+    eaten_pellets: dict[tuple[int, int], int] = {}
 
     if (px, py) in pellets:
         lvl = pellets.pop((px, py))
         eaten_pellets[(px, py)] = 0
         if lvl == 4:
             fright_timer = 10
+            _activate_frightened_mode(ghosts, was_frightened=False)
+
+    pac_positions: list[tuple[int, int]] = [(px, py)]
+    pac_angles: list[int] = [_direction_angle(pdx, pdy)]
+    ghost_positions: dict[str, list[tuple[int, int]]] = {
+        g.name: [(g.x, g.y)] for g in ghosts
+    }
+    ghost_modes: dict[str, list[str]] = {g.name: [g.mode] for g in ghosts}
 
     for tick in range(1, max_ticks + 1):
         if not pellets and fright_timer == 0:
@@ -657,11 +681,7 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
             if lvl == 4:
                 was_frightened = fright_timer > 0
                 fright_timer = 10
-                for g in ghosts:
-                    if g.mode != "eyes":
-                        if not was_frightened:
-                            g.dx, g.dy = -g.dx, -g.dy
-                        g.mode = "frightened"
+                _activate_frightened_mode(ghosts, was_frightened=was_frightened)
 
         for g in ghosts:
             if g.mode == "frightened" and (g.x, g.y) == (px, py):
@@ -675,10 +695,12 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
                 for _ in range(2):
                     if (g.x, g.y) == ghost_home:
                         g.mode = "normal"
+                        g.retreating = False
                         break
                     _step_ghost(g, ghost_home, px, py, walls, num_weeks)
                     if (g.x, g.y) == ghost_home:
                         g.mode = "normal"
+                        g.retreating = False
                         break
             elif g.mode == "frightened":
                 if tick % 2 == 1:
@@ -910,18 +932,28 @@ def _build_sprite_defs() -> str:
     )
 
 
+def _tick_to_keytime(tick: int, num_ticks: int) -> float:
+    """Map simulation tick [0..num_ticks-1] into [0.0000, 0.9600], leaving 1.0000 for hold."""
+    if num_ticks <= 1:
+        return 0.0
+    return (tick / (num_ticks - 1)) * 0.9600
+
+
 def _build_actors_svg(sim: SimulationResult) -> str:
     """Serialize simulated Pac-Man and ghost trajectories into SMIL SVG animations."""
     n = sim.num_ticks
     dur_str = f"{sim.duration_sec:.2f}s"
-    t_vals = [f"{i / max(1, n - 1):.4f}" for i in range(n)]
+
+    # Build timeline scaled into [0.0000 .. 0.9600] plus an explicit hold frame at 1.0000.
+    # Guarantees >=2 valid keyTimes even when n == 1 and ensures late pellets vanish before respawn.
+    base_times = [_tick_to_keytime(i, n) for i in range(n)]
+    t_vals = [f"{t:.4f}" for t in base_times] + ["1.0000"]
     t_str = "; ".join(t_vals)
 
-    pac_xy = "; ".join(
-        f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}"
-        for x, y in sim.pac_positions
-    )
-    pac_ang = "; ".join(f"{ang} 7 7" for ang in sim.pac_angles)
+    pac_coords = [f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}" for x, y in sim.pac_positions]
+    pac_xy = "; ".join(pac_coords + [pac_coords[-1]])
+    pac_angs = [f"{ang} 7 7" for ang in sim.pac_angles]
+    pac_ang = "; ".join(pac_angs + [pac_angs[-1]])
 
     pacman_svg = f"""
     <g id="pacman-actor">
@@ -960,14 +992,36 @@ def _build_actors_svg(sim: SimulationResult) -> str:
         positions = sim.ghost_positions[name]
         modes = sim.ghost_modes[name]
 
-        g_xy = "; ".join(
-            f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}"
-            for x, y in positions
-        )
-        norm_op = "; ".join("1" if m == "normal" else "0" for m in modes)
-        fright_op = "; ".join("1" if m == "frightened" else "0" for m in modes)
-        flash_op = "; ".join("1" if m == "flash" else "0" for m in modes)
-        eyes_op = "; ".join("1" if m == "eyes" else "0" for m in modes)
+        # Insert orthogonal corner mid-step when a 2-step eyes move turns 90 degrees
+        g_times_list: list[str] = []
+        g_pos_list: list[str] = []
+        g_modes_list: list[str] = []
+        for idx, ((gx, gy), gm) in enumerate(zip(positions, modes)):
+            if idx > 0 and (gm == "eyes" or modes[idx - 1] == "eyes"):
+                px_prev, py_prev = positions[idx - 1]
+                if abs(gx - px_prev) == 1 and abs(gy - py_prev) == 1:
+                    corner = (gx, py_prev) if (gx, py_prev) not in sim.walls else (px_prev, gy)
+                    t_mid = (base_times[idx - 1] + base_times[idx]) / 2.0
+                    g_times_list.append(f"{t_mid:.4f}")
+                    cx, cy = _cell_xy(corner[0], corner[1])
+                    g_pos_list.append(f"{cx - 1} {cy - 1}")
+                    g_modes_list.append(gm)
+            g_times_list.append(f"{base_times[idx]:.4f}")
+            cx, cy = _cell_xy(gx, gy)
+            g_pos_list.append(f"{cx - 1} {cy - 1}")
+            g_modes_list.append(gm)
+
+        # Hold final state at t=1.0000
+        g_times_list.append("1.0000")
+        g_pos_list.append(g_pos_list[-1])
+        g_modes_list.append(g_modes_list[-1])
+
+        g_t = "; ".join(g_times_list)
+        g_xy = "; ".join(g_pos_list)
+        norm_op = "; ".join("1" if m == "normal" else "0" for m in g_modes_list)
+        fright_op = "; ".join("1" if m == "frightened" else "0" for m in g_modes_list)
+        flash_op = "; ".join("1" if m == "flash" else "0" for m in g_modes_list)
+        eyes_op = "; ".join("1" if m == "eyes" else "0" for m in g_modes_list)
 
         ghost_svgs.append(
             f"""
@@ -976,21 +1030,21 @@ def _build_actors_svg(sim: SimulationResult) -> str:
         attributeName="transform"
         type="translate"
         values="{g_xy}"
-        keyTimes="{t_str}"
+        keyTimes="{g_t}"
         dur="{dur_str}"
         repeatCount="indefinite"
       />
       <use href="#ghost-{name}">
-        <animate attributeName="opacity" values="{norm_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{norm_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-frightened">
-        <animate attributeName="opacity" values="{fright_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{fright_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-flash">
-        <animate attributeName="opacity" values="{flash_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{flash_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-eyes">
-        <animate attributeName="opacity" values="{eyes_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{eyes_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
     </g>"""
         )
@@ -1005,7 +1059,6 @@ def render_svg(calendar: ContributionCalendar) -> str:
 
     sim = simulate_pacman_game(calendar)
     dur_str = f"{sim.duration_sec:.2f}s"
-    denom = max(1, sim.num_ticks - 1)
 
     month_texts: list[str] = []
     for m in calendar.months:
@@ -1037,7 +1090,7 @@ def render_svg(calendar: ContributionCalendar) -> str:
 
         eat_tick = sim.eaten_pellets.get(cell)
         if eat_tick is not None and day.level > 0:
-            t_eat = max(0.0010, min(0.9700, eat_tick / denom))
+            t_eat = max(0.0010, _tick_to_keytime(eat_tick, sim.num_ticks))
             anim = (
                 f'<animate attributeName="opacity" values="1;0;1" '
                 f'keyTimes="0.0000;{t_eat:.4f};0.9850" calcMode="discrete" '
