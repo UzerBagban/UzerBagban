@@ -18,7 +18,8 @@ Hey there! I'm Uzer Bagban, a Business Analyst & AI and Data Engineering Enthusi
 # 📊 GitHub Stats:
 ![](https://github-readme-stats.vercel.app/api?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false)<br/>
 ![](https://nirzak-streak-stats.vercel.app/?user=UzerBagban&theme=dark&hide_border=false)<br/>
-![](https://github-readme-stats.vercel.app/api/top-langs/?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false&layout=compact)
+![](https://github-readme-stats.vercel.app/api/top-langs/?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false&layout=compact)<br/>
+![Minecraft Contribution Graph](./assets/minecraft-contributions.svg)
 
 ---
 

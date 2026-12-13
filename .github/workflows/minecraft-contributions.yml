@@ -1,0 +1,45 @@
+name: Update Minecraft Contribution Graph
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/generate_minecraft_svg.py"
+      - ".github/workflows/minecraft-contributions.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    name: Generate Minecraft SVG
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate Minecraft contribution graph
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/generate_minecraft_svg.py
+
+      - name: Commit and push updated SVG
+        run: |
+          if [ -n "$(git status --porcelain assets/minecraft-contributions.svg)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add assets/minecraft-contributions.svg
+            git commit -m "chore: update minecraft contribution graph"
+            git push
+          else
+            echo "No changes to assets/minecraft-contributions.svg"
+          fi
