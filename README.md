@@ -1,3 +1,5 @@
+![Minecraft Contribution Graph](./assets/minecraft-contributions.svg)
+
 # 👋 About Me
 
 Hey there! I'm Uzer Bagban, a Business Analyst & AI and Data Engineering Enthusiast from Mumbai, India 🇮🇳<br>I bridge complex data infrastructure with business strategy — turning raw data into clean, meaningful insights that drive real decisions.
@@ -18,8 +20,7 @@ Hey there! I'm Uzer Bagban, a Business Analyst & AI and Data Engineering Enthusi
 # 📊 GitHub Stats:
 ![](https://github-readme-stats.vercel.app/api?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false)<br/>
 ![](https://nirzak-streak-stats.vercel.app/?user=UzerBagban&theme=dark&hide_border=false)<br/>
-![](https://github-readme-stats.vercel.app/api/top-langs/?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false&layout=compact)<br/>
-![Minecraft Contribution Graph](./assets/minecraft-contributions.svg)
+![](https://github-readme-stats.vercel.app/api/top-langs/?username=UzerBagban&theme=dark&hide_border=false&include_all_commits=false&count_private=false&layout=compact)
 
 ---
 
