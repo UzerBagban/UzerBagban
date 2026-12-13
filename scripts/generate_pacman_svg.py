@@ -2,10 +2,11 @@
 """Generate an authentic animated Pac-Man GitHub contribution graph SVG.
 
 Uses Python 3 standard library only. Fetches contribution calendar data from
-GitHub's GraphQL API and runs a deterministic grid-based Pac-Man simulation
-where Pac-Man clears all contribution pellets while Blinky (Chase), Pinky
-(Ambush), Inky (Flank), and Clyde (Shy) execute their real arcade AI roles,
-including Frightened Blue mode and Ghost Eyes returning to regenerate when eaten.
+GitHub's GraphQL API, builds a connected Pac-Man maze on empty cells, and runs
+a deterministic grid-based Pac-Man simulation where Pac-Man clears all active
+contribution pellets while Blinky (Chase), Pinky (Ambush), Inky (Flank), and
+Clyde (Shy) execute smooth, corridor-following arcade AI without teleporting
+or erratic oscillation.
 
 Uses SMIL animations only (no <script> tags or external URLs) for GitHub <img>
 compatibility.
@@ -117,6 +118,7 @@ class GhostState:
     mode: str  # "normal" | "frightened" | "eyes"
     release_tick: int
     scatter_target: tuple[int, int]
+    retreating: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,7 @@ class SimulationResult:
 
     num_ticks: int
     duration_sec: float
+    walls: frozenset[tuple[int, int]]
     pac_positions: list[tuple[int, int]]
     pac_angles: list[int]
     eaten_pellets: dict[tuple[int, int], int]  # (x, y) -> tick eaten
@@ -232,55 +235,182 @@ def _in_bounds(x: int, y: int, num_weeks: int) -> bool:
     return 0 <= x < num_weeks and 0 <= y < NUM_ROWS
 
 
+def _is_connected_without(
+    candidate: tuple[int, int],
+    walls: set[tuple[int, int]],
+    num_weeks: int,
+    anchor: tuple[int, int],
+) -> bool:
+    """Return True if all non-wall cells remain 1 connected component with candidate added."""
+    test_walls = walls | {candidate}
+    if anchor in test_walls:
+        return False
+
+    total_open = num_weeks * NUM_ROWS - len(test_walls)
+    queue: deque[tuple[int, int]] = deque([anchor])
+    visited: set[tuple[int, int]] = {anchor}
+    while queue:
+        cx, cy = queue.popleft()
+        for dx, dy in DIRS:
+            nx, ny = cx + dx, cy + dy
+            nxt = (nx, ny)
+            if _in_bounds(nx, ny, num_weeks) and nxt not in test_walls and nxt not in visited:
+                visited.add(nxt)
+                queue.append(nxt)
+    return len(visited) == total_open
+
+
+def _build_maze_walls(
+    num_weeks: int,
+    active_cells: set[tuple[int, int]],
+    protected: set[tuple[int, int]],
+) -> frozenset[tuple[int, int]]:
+    """Build classic symmetric Pac-Man corridor walls on empty (level==0) cells.
+
+    Guarantees all active contribution cells and spawns remain walkable and
+    100% connected as a single maze.
+    """
+    walls: set[tuple[int, int]] = set()
+    anchor = next(iter(protected)) if protected else (0, 0)
+
+    # Classic horizontal arcade wall pillars on odd rows (1, 3, 5) with vertical
+    # pass-through corridors every 5 columns.
+    candidates: list[tuple[int, int]] = []
+    for x in range(2, max(2, num_weeks - 2)):
+        mod = x % 6
+        if mod in (2, 3, 4):
+            candidates.append((x, 1))
+            candidates.append((x, 5))
+        if mod in (1, 2):
+            candidates.append((x, 3))
+
+    for cell in candidates:
+        if cell in active_cells or cell in protected:
+            continue
+        # Avoid creating dead-end 1-tile pockets by keeping every open neighbor degree >= 2
+        if _is_connected_without(cell, walls, num_weeks, anchor):
+            # Check no adjacent open cell becomes a dead-end
+            test_walls = walls | {cell}
+            creates_dead_end = False
+            for dx, dy in DIRS:
+                nx, ny = cell[0] + dx, cell[1] + dy
+                if not _in_bounds(nx, ny, num_weeks) or (nx, ny) in test_walls:
+                    continue
+                deg = sum(
+                    1
+                    for ddx, ddy in DIRS
+                    if _in_bounds(nx + ddx, ny + ddy, num_weeks)
+                    and (nx + ddx, ny + ddy) not in test_walls
+                )
+                if deg < 2:
+                    creates_dead_end = True
+                    break
+            if not creates_dead_end:
+                walls.add(cell)
+
+    return frozenset(walls)
+
+
 def _bfs_next_step(
     start: tuple[int, int],
     goals: set[tuple[int, int]],
     blocked: set[tuple[int, int]],
     caution: set[tuple[int, int]],
+    walls: frozenset[tuple[int, int]],
     num_weeks: int,
 ) -> tuple[int, int] | None:
-    """Find first orthogonal step from start toward nearest goal avoiding blocked tiles."""
+    """Find first orthogonal step from start toward nearest goal avoiding walls/ghosts."""
     if not goals or start in goals:
         return None
 
-    queue: deque[tuple[tuple[int, int], tuple[int, int] | None]] = deque([(start, None)])
-    visited: set[tuple[int, int]] = {start}
-
-    # First pass: avoid both blocked (ghost tile) and caution (ghost adjacent)
-    while queue:
-        pos, first_step = queue.popleft()
-        for dx, dy in DIRS:
-            nx, ny = pos[0] + dx, pos[1] + dy
-            nxt = (nx, ny)
-            if not _in_bounds(nx, ny, num_weeks) or nxt in visited:
-                continue
-            if nxt in blocked or nxt in caution:
-                continue
-            step = nxt if first_step is None else first_step
-            if nxt in goals:
-                return step
-            visited.add(nxt)
-            queue.append((nxt, step))
-
-    # Fallback pass: avoid only exact ghost tiles
-    queue = deque([(start, None)])
-    visited = {start}
-    while queue:
-        pos, first_step = queue.popleft()
-        for dx, dy in DIRS:
-            nx, ny = pos[0] + dx, pos[1] + dy
-            nxt = (nx, ny)
-            if not _in_bounds(nx, ny, num_weeks) or nxt in visited:
-                continue
-            if nxt in blocked:
-                continue
-            step = nxt if first_step is None else first_step
-            if nxt in goals:
-                return step
-            visited.add(nxt)
-            queue.append((nxt, step))
-
+    for avoid in (blocked | caution | walls, blocked | walls):
+        queue: deque[tuple[tuple[int, int], tuple[int, int] | None]] = deque([(start, None)])
+        visited: set[tuple[int, int]] = {start}
+        while queue:
+            pos, first_step = queue.popleft()
+            for dx, dy in DIRS:
+                nx, ny = pos[0] + dx, pos[1] + dy
+                nxt = (nx, ny)
+                if not _in_bounds(nx, ny, num_weeks) or nxt in visited:
+                    continue
+                if nxt in avoid:
+                    continue
+                step = nxt if first_step is None else first_step
+                if nxt in goals:
+                    return step
+                visited.add(nxt)
+                queue.append((nxt, step))
     return None
+
+
+def _bfs_ghost_step(
+    ghost: GhostState,
+    target: tuple[int, int],
+    walls: frozenset[tuple[int, int]],
+    num_weeks: int,
+    avoid_tile: tuple[int, int] | None = None,
+) -> tuple[int, int]:
+    """Choose the next 1-tile corridor move toward target via BFS without 180 U-turns."""
+    start = (ghost.x, ghost.y)
+    reverse_dir = (-ghost.dx, -ghost.dy)
+
+    def _allowed_dirs(allow_reverse: bool, allow_avoid: bool) -> list[tuple[int, int]]:
+        dirs: list[tuple[int, int]] = []
+        for dx, dy in DIRS:
+            nx, ny = ghost.x + dx, ghost.y + dy
+            if not _in_bounds(nx, ny, num_weeks) or (nx, ny) in walls:
+                continue
+            if not allow_reverse and (dx, dy) == reverse_dir:
+                continue
+            if not allow_avoid and avoid_tile is not None and (nx, ny) == avoid_tile:
+                continue
+            dirs.append((dx, dy))
+        return dirs
+
+    valid_dirs = (
+        _allowed_dirs(allow_reverse=False, allow_avoid=False)
+        or _allowed_dirs(allow_reverse=True, allow_avoid=False)
+        or _allowed_dirs(allow_reverse=False, allow_avoid=True)
+        or _allowed_dirs(allow_reverse=True, allow_avoid=True)
+    )
+
+    if not valid_dirs:
+        return (0, 0)
+
+    if len(valid_dirs) == 1:
+        return valid_dirs[0]
+
+    # Run BFS from each allowed neighbor to find the shortest corridor path to target
+    # (or nearest reachable tile if target itself is a wall).
+    best_dir = valid_dirs[0]
+    best_dist = 10**9
+    for dx, dy in valid_dirs:
+        first = (ghost.x + dx, ghost.y + dy)
+        if first == target:
+            return (dx, dy)
+        queue: deque[tuple[int, int, int]] = deque([(first[0], first[1], 1)])
+        visited: set[tuple[int, int]] = {start, first}
+        min_to_target = (first[0] - target[0]) ** 2 + (first[1] - target[1]) ** 2 + 1000
+        reached_dist: int | None = None
+        while queue:
+            cx, cy, dist = queue.popleft()
+            if (cx, cy) == target:
+                reached_dist = dist
+                break
+            heu = (cx - target[0]) ** 2 + (cy - target[1]) ** 2
+            if heu + dist < min_to_target:
+                min_to_target = heu + dist
+            for ddx, ddy in DIRS:
+                nx, ny = cx + ddx, cy + ddy
+                if _in_bounds(nx, ny, num_weeks) and (nx, ny) not in walls and (nx, ny) not in visited:
+                    visited.add((nx, ny))
+                    queue.append((nx, ny, dist + 1))
+        score = reached_dist if reached_dist is not None else min_to_target
+        if score < best_dist:
+            best_dist = score
+            best_dir = (dx, dy)
+
+    return best_dir
 
 
 def _choose_pacman_move(
@@ -291,6 +421,7 @@ def _choose_pacman_move(
     pellets: dict[tuple[int, int], int],
     ghosts: list[GhostState],
     fright_timer: int,
+    walls: frozenset[tuple[int, int]],
     num_weeks: int,
 ) -> tuple[int, int]:
     """Choose Pac-Man's next 1-tile orthogonal move like a skilled arcade player."""
@@ -305,37 +436,37 @@ def _choose_pacman_move(
             if _in_bounds(ax, ay, num_weeks):
                 caution.add((ax, ay))
 
-    # 1. If a dangerous ghost is very close (<= 3 tiles) and a Power Pellet is nearby, grab it
+    # 1. If a dangerous ghost is close and a Power Pellet is nearby, grab it
     energizers = {pos for pos, lvl in pellets.items() if lvl == 4}
     nearest_danger = min(
         (abs(g.x - px) + abs(g.y - py) for g in dangerous),
         default=999,
     )
-    if energizers and nearest_danger <= 4:
-        step = _bfs_next_step((px, py), energizers, blocked, caution, num_weeks)
+    if energizers and nearest_danger <= 5:
+        step = _bfs_next_step((px, py), energizers, blocked, caution, walls, num_weeks)
         if step:
             return step[0] - px, step[1] - py
 
-    # 2. If in Frightened Mode and a scared ghost is within 6 tiles, hunt it!
-    if fright_timer > 1 and frightened:
-        scared_goals = {(g.x, g.y) for g in frightened if abs(g.x - px) + abs(g.y - py) <= 6}
+    # 2. If in Frightened Mode and a scared ghost is within 7 tiles, hunt it!
+    if fright_timer > 2 and frightened:
+        scared_goals = {(g.x, g.y) for g in frightened if abs(g.x - px) + abs(g.y - py) <= 7}
         if scared_goals:
-            step = _bfs_next_step((px, py), scared_goals, blocked, caution, num_weeks)
+            step = _bfs_next_step((px, py), scared_goals, blocked, caution, walls, num_weeks)
             if step:
                 return step[0] - px, step[1] - py
 
     # 3. Otherwise head to the nearest uneaten contribution pellet safely
     if pellets:
-        step = _bfs_next_step((px, py), set(pellets.keys()), blocked, caution, num_weeks)
+        step = _bfs_next_step((px, py), set(pellets.keys()), blocked, caution, walls, num_weeks)
         if step:
             return step[0] - px, step[1] - py
 
-    # 4. Safe fallback: move to neighbor farthest from dangerous ghosts, preferring forward
+    # 4. Safe fallback: move to walkable neighbor farthest from dangerous ghosts
     best_dir = (pdx, pdy)
     best_score = -10**9
     for dx, dy in DIRS:
         nx, ny = px + dx, py + dy
-        if not _in_bounds(nx, ny, num_weeks):
+        if not _in_bounds(nx, ny, num_weeks) or (nx, ny) in walls:
             continue
         min_g = min((abs(g.x - nx) + abs(g.y - ny) for g in dangerous), default=20)
         forward_bonus = 1 if (dx, dy) == (pdx, pdy) else 0
@@ -346,43 +477,73 @@ def _choose_pacman_move(
     return best_dir
 
 
+def _nearest_open(
+    tx: int,
+    ty: int,
+    walls: frozenset[tuple[int, int]],
+    num_weeks: int,
+    exclude: set[tuple[int, int]] | None = None,
+) -> tuple[int, int]:
+    """Clamp (tx, ty) inside bounds and snap to nearest non-wall cell not in exclude."""
+    blocked = walls | (exclude or set())
+    cx = max(0, min(num_weeks - 1, tx))
+    cy = max(0, min(NUM_ROWS - 1, ty))
+    if (cx, cy) not in blocked:
+        return (cx, cy)
+    queue: deque[tuple[int, int]] = deque([(cx, cy)])
+    visited: set[tuple[int, int]] = {(cx, cy)}
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in DIRS:
+            nx, ny = x + dx, y + dy
+            if _in_bounds(nx, ny, num_weeks) and (nx, ny) not in visited:
+                if (nx, ny) not in blocked:
+                    return (nx, ny)
+                visited.add((nx, ny))
+                queue.append((nx, ny))
+    if exclude:
+        return _nearest_open(tx, ty, walls, num_weeks, exclude=None)
+    return (0, 0)
+
+
 def _ghost_target_tile(
     ghost: GhostState,
     px: int,
     py: int,
     pdx: int,
     pdy: int,
-    blinky: GhostState,
-    scatter_active: bool,
     ghost_home: tuple[int, int],
+    walls: frozenset[tuple[int, int]],
     num_weeks: int,
 ) -> tuple[int, int]:
-    """Compute exact arcade target tile for each ghost's role."""
+    """Compute purposeful arcade target tile for each ghost's role."""
     if ghost.mode == "eyes":
         return ghost_home
-    if scatter_active and ghost.mode == "normal":
-        return ghost.scatter_target
 
     if ghost.name == "blinky":
+        # Chaser: directly pursues Pac-Man
         return (px, py)
 
     if ghost.name == "pinky":
-        tx = max(0, min(num_weeks - 1, px + 4 * pdx))
-        ty = max(0, min(NUM_ROWS - 1, py + 4 * pdy))
-        return (tx, ty)
+        # Ambusher: cuts off 4 tiles ahead of Pac-Man's heading
+        return _nearest_open(px + 4 * pdx, py + 4 * pdy, walls, num_weeks)
 
     if ghost.name == "inky":
-        ax = px + 2 * pdx
-        ay = py + 2 * pdy
-        tx = max(0, min(num_weeks - 1, 2 * ax - blinky.x))
-        ty = max(0, min(NUM_ROWS - 1, 2 * ay - blinky.y))
-        return (tx, ty)
+        # Flanker: approaches on the parallel lane ahead of Pac-Man
+        flank_y = 0 if py >= 3 else 6
+        return _nearest_open(px + 2 * pdx, flank_y, walls, num_weeks)
 
-    # Clyde (Shy): chases when > 8 tiles away, retreats to bottom-left corner when close
+    # Clyde (Shy): pursues until within 5 tiles, then retreats cleanly to corner
     dist = abs(ghost.x - px) + abs(ghost.y - py)
-    if dist > 8:
-        return (px, py)
-    return ghost.scatter_target
+    if ghost.retreating:
+        if (ghost.x, ghost.y) == ghost.scatter_target or dist >= 14:
+            ghost.retreating = False
+        else:
+            return ghost.scatter_target
+    elif dist <= 5:
+        ghost.retreating = True
+        return ghost.scatter_target
+    return (px, py)
 
 
 def _step_ghost(
@@ -390,155 +551,186 @@ def _step_ghost(
     target: tuple[int, int],
     px: int,
     py: int,
+    walls: frozenset[tuple[int, int]],
     num_weeks: int,
 ) -> None:
-    """Move a ghost 1 orthogonal step using classic arcade no-U-turn targeting."""
-    reverse_dir = (-ghost.dx, -ghost.dy)
-    candidates: list[tuple[int, int]] = []
-    for dx, dy in DIRS:
-        nx, ny = ghost.x + dx, ghost.y + dy
-        if not _in_bounds(nx, ny, num_weeks):
-            continue
-        if (dx, dy) == reverse_dir:
-            continue
-        candidates.append((dx, dy))
-
-    if not candidates:
-        for dx, dy in DIRS:
-            if _in_bounds(ghost.x + dx, ghost.y + dy, num_weeks):
-                candidates.append((dx, dy))
-
-    if not candidates:
-        return
-
+    """Move a ghost 1 orthogonal step along maze corridors."""
     if ghost.mode == "frightened":
-        # Frightened ghosts flee away from Pac-Man
-        best_dx, best_dy = max(
+        reverse_dir = (-ghost.dx, -ghost.dy)
+        candidates = [
+            (dx, dy)
+            for dx, dy in DIRS
+            if _in_bounds(ghost.x + dx, ghost.y + dy, num_weeks)
+            and (ghost.x + dx, ghost.y + dy) not in walls
+            and (dx, dy) != reverse_dir
+        ]
+        if not candidates:
+            candidates = [
+                (dx, dy)
+                for dx, dy in DIRS
+                if _in_bounds(ghost.x + dx, ghost.y + dy, num_weeks)
+                and (ghost.x + dx, ghost.y + dy) not in walls
+            ]
+        if not candidates:
+            return
+        dx, dy = max(
             candidates,
             key=lambda d: (ghost.x + d[0] - px) ** 2 + (ghost.y + d[1] - py) ** 2,
         )
     else:
-        best_dx, best_dy = min(
-            candidates,
-            key=lambda d: (ghost.x + d[0] - target[0]) ** 2
-            + (ghost.y + d[1] - target[1]) ** 2,
-        )
+        avoid = (px, py) if ghost.mode == "normal" else None
+        dx, dy = _bfs_ghost_step(ghost, target, walls, num_weeks, avoid_tile=avoid)
 
-    ghost.x += best_dx
-    ghost.y += best_dy
-    ghost.dx = best_dx
-    ghost.dy = best_dy
+    if (dx, dy) != (0, 0):
+        ghost.x += dx
+        ghost.y += dy
+        ghost.dx = dx
+        ghost.dy = dy
+
+
+def _activate_frightened_mode(ghosts: list[GhostState], was_frightened: bool) -> None:
+    """Switch active non-eaten ghosts to frightened mode on Power Pellet pickup."""
+    for g in ghosts:
+        if g.mode != "eyes":
+            if not was_frightened:
+                g.dx, g.dy = -g.dx, -g.dy
+            g.mode = "frightened"
 
 
 def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
-    """Run a deterministic step-by-step Pac-Man game on the contribution grid."""
+    """Run a deterministic step-by-step Pac-Man game on the contribution maze."""
     num_weeks = calendar.num_weeks
+    active_cells = {
+        (d.week_index, d.weekday) for d in calendar.days if d.level > 0
+    }
     pellets: dict[tuple[int, int], int] = {
         (d.week_index, d.weekday): d.level
         for d in calendar.days
         if d.level > 0
     }
 
-    # Start Pac-Man near the leftmost active region (or (0, 3))
     if pellets:
         first_x = min(x for x, _ in pellets)
+        last_x = max(x for x, _ in pellets)
         start_x = max(0, first_x - 2)
         start_y = 3
+        mid_x = max(0, min(num_weeks - 1, (first_x + last_x) // 2))
     else:
         start_x, start_y = 0, 3
+        mid_x = max(0, min(num_weeks - 1, num_weeks // 2))
 
-    px, py = start_x, start_y
+    ghost_home = (mid_x, 3)
+    protected = {
+        (max(0, min(num_weeks - 1, x)), max(0, min(NUM_ROWS - 1, y)))
+        for x, y in (
+            (start_x, start_y),
+            (num_weeks - 2, 0),
+            (1, NUM_ROWS - 1),
+            (mid_x - 1, 3),
+            (mid_x, 3),
+            (mid_x + 1, 3),
+            (mid_x, 2),
+            (mid_x, 4),
+        )
+    }
+    walls = _build_maze_walls(num_weeks, active_cells, protected)
+
+    px, py = _nearest_open(start_x, start_y, walls, num_weeks)
     pdx, pdy = 1, 0
 
-    ghost_home = (num_weeks // 2, 3)
-    ghosts = [
-        GhostState("blinky", max(0, num_weeks - 1), 0, -1, 0, "normal", 0, (num_weeks - 1, 0)),
-        GhostState("pinky", ghost_home[0] - 1, 3, -1, 0, "normal", 4, (0, 0)),
-        GhostState("inky", ghost_home[0], 3, 1, 0, "normal", 9, (num_weeks - 1, NUM_ROWS - 1)),
-        GhostState("clyde", ghost_home[0] + 1, 3, -1, 0, "normal", 14, (0, NUM_ROWS - 1)),
-    ]
-    blinky = ghosts[0]
+    pac_excl = {(px, py)}
+    home_seed_x = ghost_home[0] if (ghost_home[0], 3) != (px, py) else min(num_weeks - 1, px + max(1, num_weeks // 2))
+    ghost_home = _nearest_open(home_seed_x, 3, walls, num_weeks, exclude=pac_excl)
+    b_spawn = _nearest_open(min(num_weeks - 1, start_x + 14), 0, walls, num_weeks, exclude=pac_excl)
+    p_spawn = _nearest_open(ghost_home[0] - 1, 3, walls, num_weeks, exclude=pac_excl)
+    i_spawn = _nearest_open(ghost_home[0], 3, walls, num_weeks, exclude=pac_excl)
+    c_spawn = _nearest_open(ghost_home[0] + 1, 3, walls, num_weeks, exclude=pac_excl)
+    clyde_corner = _nearest_open(1, NUM_ROWS - 1, walls, num_weeks)
 
-    pac_positions: list[tuple[int, int]] = [(px, py)]
-    pac_angles: list[int] = [_direction_angle(pdx, pdy)]
-    eaten_pellets: dict[tuple[int, int], int] = {}
-    ghost_positions: dict[str, list[tuple[int, int]]] = {
-        g.name: [(g.x, g.y)] for g in ghosts
-    }
-    ghost_modes: dict[str, list[str]] = {g.name: [g.mode] for g in ghosts}
+    ghosts = [
+        GhostState("blinky", b_spawn[0], b_spawn[1], -1, 0, "normal", 0, (num_weeks - 1, 0)),
+        GhostState("pinky", p_spawn[0], p_spawn[1], -1, 0, "normal", 2, (0, 0)),
+        GhostState("inky", i_spawn[0], i_spawn[1], 1, 0, "normal", 5, (num_weeks - 1, NUM_ROWS - 1)),
+        GhostState("clyde", c_spawn[0], c_spawn[1], -1, 0, "normal", 8, clyde_corner),
+    ]
 
     fright_timer = 0
     ghosts_eaten_count = 0
-    max_ticks = 175
+    max_ticks = 180
+    eaten_pellets: dict[tuple[int, int], int] = {}
 
     if (px, py) in pellets:
         lvl = pellets.pop((px, py))
         eaten_pellets[(px, py)] = 0
         if lvl == 4:
-            fright_timer = 14
+            fright_timer = 10
+            _activate_frightened_mode(ghosts, was_frightened=False)
+
+    pac_positions: list[tuple[int, int]] = [(px, py)]
+    pac_angles: list[int] = [_direction_angle(pdx, pdy)]
+    ghost_positions: dict[str, list[tuple[int, int]]] = {
+        g.name: [(g.x, g.y)] for g in ghosts
+    }
+    ghost_modes: dict[str, list[str]] = {g.name: [g.mode] for g in ghosts}
 
     for tick in range(1, max_ticks + 1):
-        # Stop cleanly once all pellets are cleared (plus a brief victory beat)
         if not pellets and fright_timer == 0:
             break
 
-        # Periodic arcade scatter wave (classic Pac-Man rhythm: 7s chase, 3s scatter)
-        scatter_active = (tick % 36) >= 28
-
-        # Pac-Man moves 1 orthogonal tile
         ndx, ndy = _choose_pacman_move(
-            px, py, pdx, pdy, pellets, ghosts, fright_timer, num_weeks
+            px, py, pdx, pdy, pellets, ghosts, fright_timer, walls, num_weeks
         )
         px += ndx
         py += ndy
         pdx, pdy = ndx, ndy
 
-        # Check pellet consumption
         if (px, py) in pellets:
             lvl = pellets.pop((px, py))
             eaten_pellets[(px, py)] = tick
             if lvl == 4:
-                fright_timer = 14
-                for g in ghosts:
-                    if g.mode != "eyes":
-                        g.mode = "frightened"
-                        # Authentic arcade direction reversal on energizer pickup
-                        g.dx, g.dy = -g.dx, -g.dy
+                was_frightened = fright_timer > 0
+                fright_timer = 10
+                _activate_frightened_mode(ghosts, was_frightened=was_frightened)
 
-        # Check if Pac-Man eats any frightened ghost on arrival
+        just_eaten: set[str] = set()
         for g in ghosts:
             if g.mode == "frightened" and (g.x, g.y) == (px, py):
                 g.mode = "eyes"
                 ghosts_eaten_count += 1
+                just_eaten.add(g.name)
 
-        # Move ghosts according to their state & authentic arcade role
         for g in ghosts:
-            if tick < g.release_tick:
+            if g.name in just_eaten:
                 continue
+            if tick < g.release_tick:
+                if (g.x, g.y) != (px, py):
+                    continue
+                g.release_tick = tick
             if g.mode == "eyes":
-                # Eyes race back to Ghost House (2 steps per tick)
                 for _ in range(2):
                     if (g.x, g.y) == ghost_home:
-                        g.mode = "normal"
+                        if (px, py) != ghost_home:
+                            g.mode = "normal"
+                            g.retreating = False
                         break
-                    _step_ghost(g, ghost_home, px, py, num_weeks)
+                    _step_ghost(g, ghost_home, px, py, walls, num_weeks)
                     if (g.x, g.y) == ghost_home:
-                        g.mode = "normal"
+                        if (px, py) != ghost_home:
+                            g.mode = "normal"
+                            g.retreating = False
                         break
             elif g.mode == "frightened":
-                # Frightened ghosts move at half speed (every odd tick)
                 if tick % 2 == 1:
-                    _step_ghost(g, (px, py), px, py, num_weeks)
+                    _step_ghost(g, (px, py), px, py, walls, num_weeks)
                     if (g.x, g.y) == (px, py):
                         g.mode = "eyes"
                         ghosts_eaten_count += 1
             else:
                 target = _ghost_target_tile(
-                    g, px, py, pdx, pdy, blinky, scatter_active, ghost_home, num_weeks
+                    g, px, py, pdx, pdy, ghost_home, walls, num_weeks
                 )
-                _step_ghost(g, target, px, py, num_weeks)
+                _step_ghost(g, target, px, py, walls, num_weeks)
 
-        # Update frightened timer and flash state
         if fright_timer > 0:
             fright_timer -= 1
             if fright_timer == 0:
@@ -550,18 +742,18 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
         pac_angles.append(_direction_angle(pdx, pdy))
         for g in ghosts:
             ghost_positions[g.name].append((g.x, g.y))
-            if g.mode == "frightened" and fright_timer <= 4:
+            if g.mode == "frightened" and fright_timer <= 3:
                 ghost_modes[g.name].append("flash")
             else:
                 ghost_modes[g.name].append(g.mode)
 
     num_ticks = len(pac_positions)
-    # ~5.5 tiles/sec gives crisp classic Pac-Man pacing
     duration_sec = max(16.0, min(32.0, num_ticks / 5.5))
 
     return SimulationResult(
         num_ticks=num_ticks,
         duration_sec=duration_sec,
+        walls=walls,
         pac_positions=pac_positions,
         pac_angles=pac_angles,
         eaten_pellets=eaten_pellets,
@@ -572,7 +764,13 @@ def simulate_pacman_game(calendar: ContributionCalendar) -> SimulationResult:
 
 
 def _build_sprite_defs() -> str:
-    """Build reusable arcade sprites: maze dots, cherry, power pellet, Pac-Man, ghosts."""
+    """Build reusable arcade sprites: maze walls, dots, cherry, power pellet, Pac-Man, ghosts."""
+    maze_wall = """
+    <g id="maze-wall">
+      <rect x="0" y="0" width="12" height="12" fill="#0d1b4c"/>
+      <rect x="1" y="1" width="10" height="10" fill="#070d26" stroke="#2121ff" stroke-width="1"/>
+    </g>"""
+
     dot_0 = """
     <g id="dot-0">
       <rect x="5" y="5" width="2" height="2" fill="#1b222c"/>
@@ -734,6 +932,7 @@ def _build_sprite_defs() -> str:
 
     return "\n".join(
         [
+            maze_wall,
             dot_0,
             dot_1,
             dot_2,
@@ -750,18 +949,28 @@ def _build_sprite_defs() -> str:
     )
 
 
+def _tick_to_keytime(tick: int, num_ticks: int) -> float:
+    """Map simulation tick [0..num_ticks-1] into [0.0000, 0.9600], leaving 1.0000 for hold."""
+    if num_ticks <= 1:
+        return 0.0
+    return (tick / (num_ticks - 1)) * 0.9600
+
+
 def _build_actors_svg(sim: SimulationResult) -> str:
     """Serialize simulated Pac-Man and ghost trajectories into SMIL SVG animations."""
     n = sim.num_ticks
     dur_str = f"{sim.duration_sec:.2f}s"
-    t_vals = [f"{i / max(1, n - 1):.4f}" for i in range(n)]
+
+    # Build timeline scaled into [0.0000 .. 0.9600] plus an explicit hold frame at 1.0000.
+    # Guarantees >=2 valid keyTimes even when n == 1 and ensures late pellets vanish before respawn.
+    base_times = [_tick_to_keytime(i, n) for i in range(n)]
+    t_vals = [f"{t:.4f}" for t in base_times] + ["1.0000"]
     t_str = "; ".join(t_vals)
 
-    pac_xy = "; ".join(
-        f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}"
-        for x, y in sim.pac_positions
-    )
-    pac_ang = "; ".join(f"{ang} 7 7" for ang in sim.pac_angles)
+    pac_coords = [f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}" for x, y in sim.pac_positions]
+    pac_xy = "; ".join(pac_coords + [pac_coords[-1]])
+    pac_angs = [f"{ang} 7 7" for ang in sim.pac_angles]
+    pac_ang = "; ".join(pac_angs + [pac_angs[-1]])
 
     pacman_svg = f"""
     <g id="pacman-actor">
@@ -800,14 +1009,36 @@ def _build_actors_svg(sim: SimulationResult) -> str:
         positions = sim.ghost_positions[name]
         modes = sim.ghost_modes[name]
 
-        g_xy = "; ".join(
-            f"{_cell_xy(x, y)[0] - 1} {_cell_xy(x, y)[1] - 1}"
-            for x, y in positions
-        )
-        norm_op = "; ".join("1" if m == "normal" else "0" for m in modes)
-        fright_op = "; ".join("1" if m == "frightened" else "0" for m in modes)
-        flash_op = "; ".join("1" if m == "flash" else "0" for m in modes)
-        eyes_op = "; ".join("1" if m == "eyes" else "0" for m in modes)
+        # Insert orthogonal corner mid-step when a 2-step eyes move turns 90 degrees
+        g_times_list: list[str] = []
+        g_pos_list: list[str] = []
+        g_modes_list: list[str] = []
+        for idx, ((gx, gy), gm) in enumerate(zip(positions, modes)):
+            if idx > 0 and (gm == "eyes" or modes[idx - 1] == "eyes"):
+                px_prev, py_prev = positions[idx - 1]
+                if abs(gx - px_prev) == 1 and abs(gy - py_prev) == 1:
+                    corner = (gx, py_prev) if (gx, py_prev) not in sim.walls else (px_prev, gy)
+                    t_mid = (base_times[idx - 1] + base_times[idx]) / 2.0
+                    g_times_list.append(f"{t_mid:.4f}")
+                    cx, cy = _cell_xy(corner[0], corner[1])
+                    g_pos_list.append(f"{cx - 1} {cy - 1}")
+                    g_modes_list.append("eyes" if modes[idx - 1] == "eyes" else gm)
+            g_times_list.append(f"{base_times[idx]:.4f}")
+            cx, cy = _cell_xy(gx, gy)
+            g_pos_list.append(f"{cx - 1} {cy - 1}")
+            g_modes_list.append(gm)
+
+        # Hold final state at t=1.0000
+        g_times_list.append("1.0000")
+        g_pos_list.append(g_pos_list[-1])
+        g_modes_list.append(g_modes_list[-1])
+
+        g_t = "; ".join(g_times_list)
+        g_xy = "; ".join(g_pos_list)
+        norm_op = "; ".join("1" if m == "normal" else "0" for m in g_modes_list)
+        fright_op = "; ".join("1" if m == "frightened" else "0" for m in g_modes_list)
+        flash_op = "; ".join("1" if m == "flash" else "0" for m in g_modes_list)
+        eyes_op = "; ".join("1" if m == "eyes" else "0" for m in g_modes_list)
 
         ghost_svgs.append(
             f"""
@@ -816,21 +1047,21 @@ def _build_actors_svg(sim: SimulationResult) -> str:
         attributeName="transform"
         type="translate"
         values="{g_xy}"
-        keyTimes="{t_str}"
+        keyTimes="{g_t}"
         dur="{dur_str}"
         repeatCount="indefinite"
       />
       <use href="#ghost-{name}">
-        <animate attributeName="opacity" values="{norm_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{norm_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-frightened">
-        <animate attributeName="opacity" values="{fright_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{fright_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-flash">
-        <animate attributeName="opacity" values="{flash_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{flash_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
       <use href="#ghost-eyes">
-        <animate attributeName="opacity" values="{eyes_op}" keyTimes="{t_str}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="{eyes_op}" keyTimes="{g_t}" calcMode="discrete" dur="{dur_str}" repeatCount="indefinite"/>
       </use>
     </g>"""
         )
@@ -845,7 +1076,6 @@ def render_svg(calendar: ContributionCalendar) -> str:
 
     sim = simulate_pacman_game(calendar)
     dur_str = f"{sim.duration_sec:.2f}s"
-    denom = max(1, sim.num_ticks - 1)
 
     month_texts: list[str] = []
     for m in calendar.months:
@@ -864,13 +1094,20 @@ def render_svg(calendar: ContributionCalendar) -> str:
 
     dot_uses: list[str] = []
     for day in calendar.days:
+        cell = (day.week_index, day.weekday)
         bx, by = _cell_xy(day.week_index, day.weekday)
         tooltip = escape(
             f"{day.count} contribution{'s' if day.count != 1 else ''} on {day.date}"
         )
-        eat_tick = sim.eaten_pellets.get((day.week_index, day.weekday))
+        if cell in sim.walls:
+            dot_uses.append(
+                f'<use href="#maze-wall" x="{bx}" y="{by}"><title>{tooltip}</title></use>'
+            )
+            continue
+
+        eat_tick = sim.eaten_pellets.get(cell)
         if eat_tick is not None and day.level > 0:
-            t_eat = max(0.0010, min(0.9700, eat_tick / denom))
+            t_eat = max(0.0010, _tick_to_keytime(eat_tick, sim.num_ticks))
             anim = (
                 f'<animate attributeName="opacity" values="1;0;1" '
                 f'keyTimes="0.0000;{t_eat:.4f};0.9850" calcMode="discrete" '
@@ -979,7 +1216,7 @@ def render_svg(calendar: ContributionCalendar) -> str:
   <rect x="{maze_x}" y="{maze_y}" width="{maze_w}" height="{maze_h}" rx="4" ry="4" fill="#06090f" stroke="#2121ff" stroke-width="2"/>
   <rect x="{maze_x + 3}" y="{maze_y + 3}" width="{maze_w - 6}" height="{maze_h - 6}" rx="2" ry="2" fill="none" stroke="#1919a6" stroke-width="1"/>
 
-  <!-- Contribution Pellets, Cherries, and Power Pellets -->
+  <!-- Contribution Pellets, Cherries, Power Pellets, and Maze Walls -->
   <g id="contribution-grid">
     {"".join(dot_uses)}
   </g>
